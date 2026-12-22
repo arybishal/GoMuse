@@ -1,4 +1,4 @@
-# GoMuse v0.4.1 — Pixel Office Farkiyo, Muse Talk Group Chat (multi-login slots, in-app updater)
+# GoMuse v0.4.2 — Pixel Office Card Redesign, Scroll/Nav Fix (multi-login slots, in-app updater)
 
 One workspace. Multiple AI assistants. Collaborative work.
 
@@ -66,6 +66,21 @@ into Muse Talk. Task status: Prepared → Sent → Report received → Done;
 the final report is compiled in the group chat. Muse employees never get
 fake/simulated replies; only Agent Talk model replies are simulated (and
 labelled) until API keys connect.
+
+## What works in v0.4.2
+- **v0.4.2 Pixel Office home card redesign:** Manager mascot, office
+  name, staff/logged-in count, staff avatar row, Office khola button;
+  sano mini floor plan removed. Empty office = mascot + safa text,
+  no empty-room floor plan. Office floor plan labels/workers bigger.
+- **v0.4.2 scroll jump fix:** per-screen scrollY preserved across tab
+  switch, theme/lang change and bottom-nav rebuild.
+- **v0.4.2 bottom nav vector icons:** Canvas-drawn team/building/
+  pulse/chat/gear, selected coral, theme-aware.
+- **v0.4.2 staff data safeguard:** load union-merges main + backup
+  pref + backup file; save never overwrites staff with an empty list
+  (except intentional delete/reset) and never before load; add/delete
+  sync-save; Settings/empty-office "Staff data farkau" recovers from
+  backups + slot WebView session scan.
 
 ## What works in v0.4.1
 

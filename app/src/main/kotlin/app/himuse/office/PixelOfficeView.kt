@@ -129,11 +129,11 @@ class PixelOfficeView(context: Context) : View(context) {
     private data class Room(val x0: Float, val y0: Float, val x1: Float, val y1: Float,
                             val floor: Int, val label: String)
     private fun rooms(): List<Room> {
-        val boss = if (minimalTheme) Color.rgb(238, 232, 222) else Color.rgb(196, 148, 96)
-        val work = if (minimalTheme) Color.rgb(232, 236, 238) else Color.rgb(150, 164, 168)
-        val lounge = if (minimalTheme) Color.rgb(240, 234, 226) else Color.rgb(206, 164, 110)
-        val kitchen = if (minimalTheme) Color.rgb(236, 238, 232) else Color.rgb(188, 172, 140)
-        val meet = if (minimalTheme) Color.rgb(234, 230, 238) else Color.rgb(176, 138, 104)
+        val boss = if (minimalTheme) Color.rgb(242, 234, 222) else Color.rgb(214, 164, 104)
+        val work = if (minimalTheme) Color.rgb(230, 238, 240) else Color.rgb(168, 186, 190)
+        val lounge = if (minimalTheme) Color.rgb(244, 238, 226) else Color.rgb(224, 182, 122)
+        val kitchen = if (minimalTheme) Color.rgb(238, 242, 234) else Color.rgb(206, 190, 152)
+        val meet = if (minimalTheme) Color.rgb(238, 234, 244) else Color.rgb(196, 156, 116)
         return listOf(
             Room(0.03f, 0.03f, 0.47f, 0.40f, boss, "BOSS"),
             Room(0.53f, 0.03f, 0.97f, 0.42f, work, "WORK"),
@@ -155,7 +155,7 @@ class PixelOfficeView(context: Context) : View(context) {
         paint.style = Paint.Style.FILL
         paint.color = when {
             minimalTheme -> Color.rgb(226, 226, 226)
-            darkTheme -> Color.rgb(96, 84, 92)
+            darkTheme -> Color.rgb(110, 88, 96)
             else -> Color.rgb(176, 190, 186)
         }
         tmpRect.set(0f, 0f, w, h)
@@ -164,19 +164,25 @@ class PixelOfficeView(context: Context) : View(context) {
             val rect = RectF(r.x0 * w, r.y0 * h, r.x1 * w, r.y1 * h)
             paint.color = r.floor
             canvas.drawRoundRect(rect, 8 * density, 8 * density, paint)
-            paint.color = Color.argb(36, 0, 0, 0)
+            paint.color = Color.argb(22, 0, 0, 0)
             var y = rect.top + 12 * density
             while (y < rect.bottom - 4 * density) {
                 canvas.drawRect(rect.left + 4 * density, y, rect.right - 4 * density, y + 1.5f * density, paint)
                 y += 14 * density
             }
-            paint.style = Paint.Style.STROKE; paint.strokeWidth = 3 * density
+            paint.style = Paint.Style.STROKE; paint.strokeWidth = 4 * density
             paint.color = if (minimalTheme) Color.rgb(160, 160, 160) else Color.rgb(84, 60, 48)
             canvas.drawRoundRect(rect, 8 * density, 8 * density, paint)
             paint.style = Paint.Style.FILL
-            textPaint.textSize = 9 * density
-            textPaint.color = Color.argb(150, 40, 32, 28)
-            canvas.drawText(r.label, rect.centerX(), rect.top + 13 * density, textPaint)
+            // Room label pill: thulo, padhna milne (v0.4.2)
+            textPaint.textSize = 12 * density
+            val lw = textPaint.measureText(r.label)
+            paint.color = Color.argb(200, 52, 36, 44)
+            canvas.drawRoundRect(RectF(rect.centerX() - lw / 2 - 9 * density,
+                rect.top + 6 * density, rect.centerX() + lw / 2 + 9 * density,
+                rect.top + 27 * density), 10 * density, 10 * density, paint)
+            textPaint.color = Color.WHITE
+            canvas.drawText(r.label, rect.centerX(), rect.top + 21 * density, textPaint)
         }
         drawFurniture(canvas, w, h, density)
     }
@@ -237,7 +243,7 @@ class PixelOfficeView(context: Context) : View(context) {
 
     private fun drawWorker(canvas: Canvas, worker: PixelWorker, x: Float, y: Float,
                            density: Float, index: Int, now: Long) {
-        val s = 5.2f * density   // pixel unit
+        val s = 6.4f * density   // pixel unit
         val bob = (sin(now / 180.0 + index * 1.7) * 1.2 * density).toFloat()
         val top = y - 6 * s + bob
         fun px(dx: Float, dy: Float, dw: Float, dh: Float, color: Int) {
@@ -261,7 +267,7 @@ class PixelOfficeView(context: Context) : View(context) {
         paint.color = if (worker.loggedIn) Color.rgb(46, 190, 110) else Color.rgb(190, 190, 190)
         canvas.drawCircle(x + 2.6f * s, top - 2.2f * s, 1.1f * density, paint)
         // name label pill
-        textPaint.textSize = 10.5f * density
+        textPaint.textSize = 11.5f * density
         val label = if (worker.name.length > 12) worker.name.take(11) + "…" else worker.name
         val tw = textPaint.measureText(label)
         val pill = RectF(x - tw / 2 - 6 * density, y + 4.2f * s,

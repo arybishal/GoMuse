@@ -78,6 +78,8 @@ class MainActivity : Activity() {
     private var selectedRoomId = -1L
     private var recipientId = 0L   // 0 = sabai member, else employee id
     private var employeesDamaged = false  // parse fail: never overwrite staff data
+    private var allowEmptyStaffSave = false // only intentional delete/reset
+    private var staffLoaded = false         // save() before load() must not wipe staff
     private var restoredStaff = 0
     private val photoCache = mutableMapOf<Long, Bitmap>()
     private var photoPickEmpId = -1L
@@ -96,6 +98,7 @@ class MainActivity : Activity() {
     private var msgBox: LinearLayout? = null
     private var msgScroll: ScrollView? = null
     private var alive = true
+    private val scrollPos = mutableMapOf<String, Int>()  // per-screen scrollY (v0.4.2 jump fix)
 
     // palette
     private val pink = Color.rgb(236, 95, 168)
@@ -295,25 +298,28 @@ class MainActivity : Activity() {
         // copy is damaged/empty but a backup has staff, restore it.
         // (v0.3.4 bug: backup was written but never read back, and a
         // later save() overwrote staff with the empty list.)
+        // Union-merge EVERY copy (main + backup pref + backup file):
+        // a partial/empty main copy can never hide staff that a backup
+        // still has. Main copy wins per id (newest fields).
         val mainJson = prefs().getString("employees", null)
-        var staff = parseEmployees(mainJson)
-        if (mainJson != null && staff == null) employeesDamaged = true
-        if (staff.isNullOrEmpty()) {
-            val fromPref = parseEmployees(prefs().getString("employees_backup", null))
-            val fromFile = try {
-                parseEmployees(File(filesDir, "employees_backup.json")
-                    .takeIf { it.exists() }?.readText())
-            } catch (_: Throwable) { null }
-            val backup = when {
-                !fromPref.isNullOrEmpty() -> fromPref
-                !fromFile.isNullOrEmpty() -> fromFile
-                else -> null
-            }
-            if (!backup.isNullOrEmpty()) {
-                staff = backup; restoredStaff = backup.size; employeesDamaged = false
-            }
+        val mainStaff = parseEmployees(mainJson)
+        if (mainJson != null && mainStaff == null) employeesDamaged = true
+        val prefStaff = parseEmployees(prefs().getString("employees_backup", null))
+        val fileStaff = try {
+            parseEmployees(File(filesDir, "employees_backup.json")
+                .takeIf { it.exists() }?.readText())
+        } catch (_: Throwable) { null }
+        val merged = linkedMapOf<Long, Employee>()
+        listOf(fileStaff, prefStaff, mainStaff).forEach { list ->
+            list?.forEach { merged[it.id] = it }
         }
-        if (staff != null) employees.addAll(staff)
+        val staff = merged.values.toMutableList()
+        val mainCount = mainStaff?.size ?: 0
+        if (staff.size > mainCount) {
+            restoredStaff = staff.size - mainCount; employeesDamaged = false
+        }
+        employees.addAll(staff)
+        staffLoaded = true
         val ta = try { JSONArray(prefs().getString("tasks", "[]")) } catch (_: Throwable) { JSONArray() }
         for (i in 0 until ta.length()) {
             try { val o = ta.optJSONObject(i) ?: continue
@@ -344,6 +350,8 @@ class MainActivity : Activity() {
             }
         } catch (_: Throwable) {}
         if (restoredStaff > 0) save(sync = true)   // heal main copy from backup
+        // Always refresh backups from a good load (sync, critical path)
+        if (employees.isNotEmpty()) save(sync = true)
     }
     private fun save(sync: Boolean = false) {
         val ta = JSONArray()
@@ -366,21 +374,32 @@ class MainActivity : Activity() {
             .putString("tasks", ta.toString()).putString("rooms", ra.toString())
             .putString("roomMsgs", rma.toString()).putInt("totalOpens", totalOpens)
             .putString("opensByDay", od.toString())
-        // Never overwrite staff data with an empty list after a parse
-        // failure; intentional deletes/resets clear the damaged flag.
-        if (!(employeesDamaged && employees.isEmpty())) {
+        // NEVER overwrite staff data with an empty list unless the user
+        // intentionally deleted/reset. Also never before load() ran
+        // (startup save race) and never when any stored copy still has
+        // staff. This is the v0.4.2 data safeguard.
+        val storedHasStaff = employees.isEmpty() && !allowEmptyStaffSave && try {
+            !parseEmployees(prefs().getString("employees", null)).isNullOrEmpty() ||
+            !parseEmployees(prefs().getString("employees_backup", null)).isNullOrEmpty() ||
+            !parseEmployees(File(filesDir, "employees_backup.json")
+                .takeIf { it.exists() }?.readText()).isNullOrEmpty()
+        } catch (_: Throwable) { false }
+        if (staffLoaded && !(employees.isEmpty() && !allowEmptyStaffSave &&
+                (employeesDamaged || storedHasStaff))) {
             ed.putString("employees", employeesJson(employees))
             if (employees.isNotEmpty()) {
                 val json = employeesJson(employees)
                 ed.putString("employees_backup", json)
-                // Atomic file backup off main thread (smoothness)
-                Thread {
+                // Atomic file backup; sync on critical saves (add/delete/
+                // restore/load-heal), background otherwise (smoothness).
+                val writeBackup = {
                     try {
                         val tmp = File(filesDir, "employees_backup.tmp")
                         tmp.writeText(json)
                         tmp.renameTo(File(filesDir, "employees_backup.json"))
                     } catch (_: Throwable) {}
-                }.start()
+                }
+                if (sync) writeBackup() else Thread { writeBackup() }.start()
             }
         }
         // Smoothness: async apply normally; sync commit for staff
@@ -388,6 +407,45 @@ class MainActivity : Activity() {
         if (sync) ed.commit() else ed.apply()
     }
     // ---------- Muse account slots (core concept) ----------
+    /** Settings / empty-state "Staff data farkau": union backups, then
+     *  scan slot WebView data dirs (app_webview_slotN) + slot status
+     *  files; a slot with a login session but no staff record gets a
+     *  recovered staff card so the session is usable again. */
+    private fun recoverStaff() {
+        val before = employees.size
+        val merged = linkedMapOf<Long, Employee>()
+        listOf(parseEmployees(prefs().getString("employees", null)),
+            parseEmployees(prefs().getString("employees_backup", null)),
+            try { parseEmployees(File(filesDir, "employees_backup.json")
+                .takeIf { it.exists() }?.readText()) } catch (_: Throwable) { null }
+        ).forEach { list -> list?.forEach { merged[it.id] = it } }
+        employees.forEach { merged[it.id] = it }
+        employees.clear(); employees.addAll(merged.values)
+        val usedSlots = employees.map { it.slotIndex }.toSet()
+        var recoveredSlots = 0
+        for (slot in 1..10) {
+            if (slot in usedSlots) continue
+            val dir = File(dataDir, "app_webview_slot$slot")
+            val hasSession = dir.exists() &&
+                (dir.walkTopDown().take(50).any { it.isFile && it.length() > 0 })
+            if (hasSession) {
+                employees.add(Employee(System.currentTimeMillis() + slot,
+                    tr("Staff Slot $slot", "Staff Slot $slot"),
+                    tr("Muse Account (farkaiyeko)", "Muse Account (recovered)"),
+                    "", pink, "Ready", now(), "No report yet",
+                    slotIndex = slot, loginState = "opened"))
+                recoveredSlots++
+            }
+        }
+        staffLoaded = true; employeesDamaged = false
+        if (employees.isNotEmpty()) save(sync = true)
+        val gained = employees.size - before
+        toast(if (gained > 0) tr("$gained staff farkiyo ✓ (jamma ${employees.size})",
+                "$gained staff recovered ✓ (${employees.size} total)")
+            else tr("Farkaune staff bhettiyena — ahile ${employees.size} staff chha",
+                "No staff to recover — ${employees.size} staff now"))
+        show(screen, push = false)
+    }
     private fun loginLabel(e: Employee): String = when (e.loginState) {
         "logged" -> tr("● Logged in · Slot ${e.slotIndex}", "● Logged in · Slot ${e.slotIndex}") +
             if (e.lastOpened.isNotBlank()) tr(" · khuleko ${e.lastOpened}", " · opened ${e.lastOpened}") else ""
@@ -583,10 +641,20 @@ class MainActivity : Activity() {
         t.background = circleBg(bg); t.layoutParams = lp(size, size)
         t.isClickable = true; t.setOnClickListener { onClick() }; return t
     }
-    private fun logoView(size: Int): TextView {
-        val t = tv("◉", size * 0.55f, Color.rgb(110, 200, 255), bold = true)
-        t.gravity = Gravity.CENTER; t.background = rounded(Color.rgb(18, 16, 48), 16)
-        t.layoutParams = lp(size, size); return t
+    /** Manager mascot (Bishal ko chhanau) — rounded-corner image. */
+    private fun logoView(size: Int): ImageView {
+        val iv = ImageView(this)
+        iv.setImageResource(R.drawable.mascot_manager)
+        iv.scaleType = ImageView.ScaleType.CENTER_CROP
+        iv.layoutParams = lp(size, size)
+        iv.clipToOutline = true
+        iv.outlineProvider = object : ViewOutlineProvider() {
+            override fun getOutline(view: View, outline: Outline) {
+                val r = dp(16).toFloat()
+                outline.setRoundRect(0, 0, view.width, view.height, r)
+            }
+        }
+        return iv
     }
     private fun accentLine(): View {
         val v = View(this); v.background = rounded(accent(), 3); v.layoutParams = lp(52, 5, 2, 6, 0, 8); return v
@@ -624,9 +692,13 @@ class MainActivity : Activity() {
             // sliver is added inside it, never a floating gap.
             nav?.setPadding(left, 0, right, bottom)
         }
-        // Every screen (incl. Social/Agent tab rebuilds) starts at top:
-        // a restored scroll offset showed a blank white screen (v0.3.4).
-        scroll.post { scroll.scrollTo(0, 0) }
+        // Scroll position preserve (v0.4.2): tab switch / theme / lang /
+        // bottom-nav rebuild ma user jaha chha tehi baschha, afai top
+        // jadaina. (Purano scrollTo(0,0) nai jump ko karan thiyo.)
+        val scrollKey = screen
+        scroll.setOnScrollChangeListener { _, _, y, _, _ -> scrollPos[scrollKey] = y }
+        content.descendantFocusability = ViewGroup.FOCUS_BEFORE_DESCENDANTS
+        scroll.post { scroll.scrollTo(0, scrollPos[scrollKey] ?: 0) }
         return root to content
     }
     private fun bottomNav(): FrameLayout {
@@ -642,14 +714,18 @@ class MainActivity : Activity() {
             if (dark) Color.argb(70, 255, 255, 255) else Color.argb(45, 0, 0, 0))
         val items = listOf(t("accounts") to "accounts", t("office") to "office",
             t("monitor") to "monitor", t("sessions") to "sessions", t("settings") to "settings")
-        val icons = listOf("◉", "⌂", "", "▦", "⚙")
+        val kinds = listOf("accounts", "office", "monitor", "sessions", "settings")
         items.forEachIndexed { i, (label, scr) ->
             val cell = LinearLayout(this); cell.orientation = LinearLayout.VERTICAL
             cell.gravity = Gravity.CENTER; cell.isClickable = true
             cell.setOnClickListener { if (screen != scr) show(scr) }
-            if (i != 2) cell.addView(tv(icons[i], 19f, fg()).apply { gravity = Gravity.CENTER })
-            else cell.addView(spacer(34))
             val active = screen == scr
+            if (i != 2) {
+                val icon = NavIconView(this, kinds[i],
+                    if (active) (if (minimal) Color.rgb(17,17,17) else coral) else sub())
+                icon.layoutParams = lp(26, 26)
+                cell.addView(icon)
+            } else cell.addView(spacer(34))
             cell.addView(tv(label, 12.5f, if (active) fg() else sub(), bold = active).apply {
                 gravity = Gravity.CENTER; isSingleLine = true })
             val dot = View(this); dot.background = circleBg(if (active) accent() else Color.TRANSPARENT)
@@ -658,9 +734,13 @@ class MainActivity : Activity() {
         }
         val barLp = FrameLayout.LayoutParams(-1, dp(80), Gravity.BOTTOM)
         barLp.setMargins(dp(14), 0, dp(14), dp(8)); wrap.addView(bar, barLp)
-        val centre = tv("∿", 30f, Color.WHITE, bold = true); centre.gravity = Gravity.CENTER
+        val centre = FrameLayout(this)
         centre.background = circleBg(primary(), Color.WHITE); centre.isClickable = true
         centre.setOnClickListener { show("monitor") }
+        val centreIcon = NavIconView(this, "monitor", Color.WHITE)
+        centreIcon.layoutParams = FrameLayout.LayoutParams(dp(32), dp(32),
+            Gravity.CENTER)
+        centre.addView(centreIcon)
         // 64dp raised button: overlaps the bar top only, its bottom edge
         // stays above the Monitor label baseline row.
         val cLp = FrameLayout.LayoutParams(dp(64), dp(64), Gravity.TOP or Gravity.CENTER_HORIZONTAL)
@@ -750,34 +830,66 @@ class MainActivity : Activity() {
             }
             c.addView(rowL)
         }
-        // Pixel Office card (farkiyo v0.4.0): office name (rename garna
-        // milne) + staff count + mini floor plan + khola button.
+        // Pixel Office card (v0.4.2 redesign): safa card — mascot,
+        // office name, staff/logged-in count, staff avatar row,
+        // Office khola button. Sano mini floor plan hatyo (khattam
+        // dekhintheo); thulo floor plan Office tab bhitra chha.
+        val loggedCount = employees.count { it.loginState == "logged" }
         val officeCard = LinearLayout(this); officeCard.orientation = LinearLayout.VERTICAL
-        officeCard.background = if (minimal) rounded(Color.rgb(245, 245, 245), 28)
-            else GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,
-                intArrayOf(Color.rgb(244, 176, 92), Color.rgb(222, 128, 54)))
+        officeCard.background = if (minimal) rounded(Color.rgb(245, 245, 245), 28,
+                Color.argb(40, 0, 0, 0))
+            else GradientDrawable(GradientDrawable.Orientation.TL_BR,
+                intArrayOf(Color.rgb(122, 52, 72), Color.rgb(84, 30, 62)))
                 .apply { cornerRadius = dp(28).toFloat() }
-        officeCard.setPadding(dp(20), dp(16), dp(20), dp(16))
+        officeCard.setPadding(dp(20), dp(18), dp(20), dp(18))
         officeCard.layoutParams = lp(-1, -2, 0, 18)
         val ocTop = LinearLayout(this); ocTop.orientation = LinearLayout.HORIZONTAL
         ocTop.gravity = Gravity.CENTER_VERTICAL
-        val ocText = col(tv(officeName, 28f, if (minimal) fg() else Color.rgb(255, 250, 240), serif = true)
+        ocTop.addView(logoView(76))
+        val ocText = col(
+            tv(officeName, 27f, if (minimal) fg() else Color.WHITE, serif = true)
                 .apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END },
-            tv(if (employees.isEmpty()) tr("Pixel Office · 0 AI staff · Pahilo Muse account thapa", "Pixel Office · 0 AI staff · Add your first Muse account")
-                else tr("Pixel Office · ${employees.count { it.loginState == "logged" }} logged-in · ${employees.size} AI staff kaam garna tayar",
-                    "Pixel Office · ${employees.count { it.loginState == "logged" }} logged-in · ${employees.size} AI staff ready to work"), 13.5f, if (minimal) sub() else Color.rgb(255, 238, 214)),
-            tv(t("officeOpen"), 13.5f, if (minimal) Color.WHITE else Color.rgb(150, 82, 30), bold = true).apply {
-                background = rounded(if (minimal) Color.rgb(17, 17, 17) else Color.rgb(255, 244, 226), 20)
-                setPadding(dp(14), dp(6), dp(14), dp(6)); layoutParams = lp(-2, -2, 0, 8)
-            })
-        ocText.layoutParams = weightLp(1f)
-        ocTop.addView(ocText); ocTop.addView(logoView(64))
+            tv("PIXEL OFFICE", 11.5f, if (minimal) sub() else Color.rgb(255, 196, 214), bold = true),
+            tv(if (employees.isEmpty())
+                    tr("Office khali chha — pahilo Muse account thapa, staff yaha aauchha",
+                        "Office is empty — add your first Muse account, staff appear here")
+                else tr("${employees.size} AI staff · $loggedCount logged-in · kaam garna tayar",
+                    "${employees.size} AI staff · $loggedCount logged in · ready to work"),
+                14f, if (minimal) sub() else Color.rgb(255, 232, 238))
+                .apply { layoutParams = lp(-1, -2, 0, 5) })
+        ocText.layoutParams = lp(-2, -2, 16).apply { weight = 1f; width = 0 }
+        ocTop.addView(ocText)
         officeCard.addView(ocTop)
-        val miniOffice = PixelOfficeView(this)
-        miniOffice.workers = pixelWorkers(); miniOffice.photos = photoMap(); miniOffice.minimalTheme = minimal
-        miniOffice.darkTheme = dark; miniOffice.interactive = false
-        miniOffice.layoutParams = lp(-1, 150, 0, 12)
-        officeCard.addView(miniOffice)
+        // Staff avatar row (photo/initial), overlap style + "+N" chip.
+        if (employees.isNotEmpty()) {
+            val avatarRow = LinearLayout(this); avatarRow.orientation = LinearLayout.HORIZONTAL
+            avatarRow.gravity = Gravity.CENTER_VERTICAL
+            avatarRow.layoutParams = lp(-1, -2, 0, 14)
+            employees.take(6).forEachIndexed { i, e ->
+                val av = avatarFor(e, 42)
+                val avLp = lp(42, 42); if (i > 0) avLp.setMargins(dp(-10), 0, 0, 0)
+                avatarRow.addView(av, avLp)
+            }
+            if (employees.size > 6) {
+                val more = tv("+${employees.size - 6}", 14f, Color.WHITE, bold = true)
+                more.gravity = Gravity.CENTER
+                more.background = circleBg(if (minimal) Color.rgb(17,17,17) else coral)
+                val mLp = lp(42, 42); mLp.setMargins(dp(-10), 0, 0, 0)
+                avatarRow.addView(more, mLp)
+            }
+            val names = tv(employees.take(3).joinToString(", ") { it.name } +
+                    if (employees.size > 3) "…" else "",
+                13.5f, if (minimal) sub() else Color.rgb(255, 220, 232))
+            names.layoutParams = lp(-2, -2, 12)
+            avatarRow.addView(names)
+            officeCard.addView(avatarRow)
+        }
+        val ocBtn = tv(t("officeOpen") + "  ›", 15.5f, Color.WHITE, bold = true)
+        ocBtn.gravity = Gravity.CENTER
+        ocBtn.background = rounded(if (minimal) Color.rgb(17, 17, 17) else coral, 24)
+        ocBtn.setPadding(dp(16), dp(12), dp(16), dp(12))
+        ocBtn.layoutParams = lp(-1, -2, 0, 16)
+        officeCard.addView(ocBtn)
         officeCard.isClickable = true; officeCard.setOnClickListener { show("office") }
         c.addView(officeCard)
         // Unmissable primary action: add a real Muse account slot.
@@ -962,6 +1074,38 @@ class MainActivity : Activity() {
         c.addView(titleRow)
         // Floor plan: boss / work / lounge / kitchen / meeting / hallway,
         // animated workers = real staff matra.
+        if (employees.isEmpty()) {
+            // Empty office (v0.4.2): mascot + safa text, khali room
+            // floor plan nadekhaune.
+            val emptyCard = LinearLayout(this); emptyCard.orientation = LinearLayout.VERTICAL
+            emptyCard.gravity = Gravity.CENTER_HORIZONTAL
+            emptyCard.background = rounded(card(), 28)
+            emptyCard.setPadding(dp(24), dp(28), dp(24), dp(24))
+            emptyCard.layoutParams = lp(-1, -2, 0, 16)
+            emptyCard.addView(logoView(150))
+            emptyCard.addView(tv(tr("Office khali chha", "The office is empty"),
+                24f, fg(), bold = true, serif = true).apply {
+                gravity = Gravity.CENTER; layoutParams = lp(-1, -2, 0, 16) })
+            emptyCard.addView(tv(tr("Manager mascot timro staff parkhiraheko chha. " +
+                    "Pahilo Muse account thapa — login garepachi tyo employee " +
+                    "Pixel Office ma worker bhayera hidchha.",
+                    "The Manager mascot is waiting for your staff. Add your first " +
+                    "Muse account — after login, that employee walks in the Pixel Office."),
+                14.5f, sub()).apply {
+                gravity = Gravity.CENTER; layoutParams = lp(-1, -2, 0, 8) })
+            c.addView(emptyCard)
+            c.addView(addAccountButton(14))
+            val recoverBtn = tv(tr("Staff data farkau (backup / slot scan)",
+                    "Recover staff data (backup / slot scan)"),
+                15f, fg(), bold = true)
+            recoverBtn.gravity = Gravity.CENTER
+            recoverBtn.background = rounded(pill(), 24)
+            recoverBtn.setPadding(dp(14), dp(13), dp(14), dp(13))
+            recoverBtn.layoutParams = lp(-1, -2, 0, 12); recoverBtn.isClickable = true
+            recoverBtn.setOnClickListener { recoverStaff() }
+            c.addView(recoverBtn)
+            setContentView(root); return
+        }
         val officeCard = LinearLayout(this); officeCard.orientation = LinearLayout.VERTICAL
         officeCard.background = rounded(card(), 28)
         officeCard.setPadding(dp(12), dp(12), dp(12), dp(12))
@@ -2271,13 +2415,15 @@ class MainActivity : Activity() {
                         "Choose 'Remove + clear session' to clear the session too."))
                 .setPositiveButton(t("remove")) { _, _ ->
                     employees.removeAll { it.id == e.id }; tasks.removeAll { it.employeeId == e.id }
+                    allowEmptyStaffSave = true
                     try { File(filesDir, "slot_status_${e.id}.json").delete() } catch (_: Exception) {}
-                    save(); toast(tr("${e.name} hatayo", "${e.name} removed")); show("accounts", push = false)
+                    save(sync = true); allowEmptyStaffSave = false; toast(tr("${e.name} hatayo", "${e.name} removed")); show("accounts", push = false)
                 }
                 .setNeutralButton(tr("Hataune + session safa", "Remove + clear session")) { _, _ ->
                     val slotEmp = e.copy()
                     employees.removeAll { it.id == e.id }; tasks.removeAll { it.employeeId == e.id }
-                    save(); toast(tr("${e.name} hatayo — session safa hudai chha", "${e.name} removed — session is being cleared"))
+                    allowEmptyStaffSave = true
+                    save(sync = true); allowEmptyStaffSave = false; toast(tr("${e.name} hatayo — session safa hudai chha", "${e.name} removed — session is being cleared"))
                     openSlot(slotEmp, clearAndFinish = true); show("accounts", push = false)
                 }
                 .setNegativeButton(t("cancel"), null).show()
@@ -2382,7 +2528,7 @@ class MainActivity : Activity() {
                 val e = Employee(System.currentTimeMillis(), name, role,
                     skill.ifBlank { tr("$role ma team lai sahayog gara.", "Help the team with $role.") }, formColor, "Ready", now(), "No report yet",
                     slotIndex = slot, loginState = "opened", level = formLevel)
-                employees.add(e); selectedId = e.id; save()
+                employees.add(e); selectedId = e.id; save(sync = true)
                 toastShort(tr("$name slot $slot ma add bhayo — aba login gara", "$name added in slot $slot — now log in"))
                 show("accounts", push = false)
                 openSlot(e)
@@ -2594,6 +2740,27 @@ class MainActivity : Activity() {
                 "This manual-send route keeps your account safe (Muse terms prohibit automated " +
                 "data collection). The app has no demo data — a fresh install starts with an empty " +
                 "office, and staff are only your own logged-in accounts.")))
+        val recoverCard = LinearLayout(this); recoverCard.orientation = LinearLayout.VERTICAL
+        recoverCard.background = rounded(card(), 26)
+        recoverCard.setPadding(dp(18), dp(16), dp(18), dp(16))
+        recoverCard.layoutParams = lp(-1, -2, 0, 14)
+        recoverCard.addView(tv(tr("Staff data suraksha", "Staff data safety"), 17f, fg(), bold = true))
+        recoverCard.addView(tv(tr("Ahile ${employees.size} staff chha. Staff dekhiyena bhane " +
+                "backup ra login slot scan garera farkauna milchha — login session " +
+                "slot mai baschha, data kahile khali le overwrite hudaina.",
+                "${employees.size} staff now. If staff ever go missing, recover them " +
+                "from backup and login-slot scan — sessions stay in their slots, " +
+                "and data is never overwritten by an empty list."), 13.5f, sub())
+            .apply { layoutParams = lp(-1, -2, 0, 4) })
+        val recoverBtn2 = tv(tr("Staff data farkau", "Recover staff data"),
+            15.5f, Color.WHITE, bold = true)
+        recoverBtn2.gravity = Gravity.CENTER
+        recoverBtn2.background = rounded(primary(), 24)
+        recoverBtn2.setPadding(dp(14), dp(13), dp(14), dp(13))
+        recoverBtn2.layoutParams = lp(-1, -2, 0, 12); recoverBtn2.isClickable = true
+        recoverBtn2.setOnClickListener { recoverStaff() }
+        recoverCard.addView(recoverBtn2)
+        c.addView(recoverCard)
         val reset = tv(tr("App data reset gara (login session rahanchhan)", "Reset app data (login sessions stay)"), 15.5f, Color.WHITE, bold = true)
         reset.gravity = Gravity.CENTER; reset.background = rounded(Color.rgb(190, 60, 70), 26)
         reset.setPadding(dp(14), dp(14), dp(14), dp(14)); reset.layoutParams = lp(-1, -2, 0, 18)
@@ -2610,7 +2777,8 @@ class MainActivity : Activity() {
                     rooms.clear(); roomMsgs.clear(); employeesDamaged = false
                     try { File(filesDir, "employees_backup.json").delete() } catch (_: Exception) {}
                     themeMode = keepTheme; langMode = keepLang; Lang.mode = keepLang
-                    officeName = keepOffice; save()
+                    officeName = keepOffice; allowEmptyStaffSave = true; save(sync = true)
+                    allowEmptyStaffSave = false
                     museMsgs.clear(); agentMsgs.clear(); warmSlots.clear()
                     totalOpens = 0; opensByDay.clear(); navStack.clear(); load(); show("accounts", push = false)
                     toast(tr("App data reset bhayo — khali office", "App data reset — empty office"))
@@ -2814,5 +2982,77 @@ class MainActivity : Activity() {
                 "Agent Talk replies are simulated until API keys connect."),
             12.5f, sub()).apply { layoutParams = lp(-1, -2, 4, 14) })
         setContentView(root)
+    }
+}
+
+/** Professional vector-style bottom-nav icon (Canvas path draw, eutai
+ *  stroke weight/size, theme-aware colour passed in). v0.4.2. */
+class NavIconView(context: Context, private val kind: String,
+                  private val color: Int) : View(context) {
+    private val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+        style = android.graphics.Paint.Style.STROKE
+        strokeCap = android.graphics.Paint.Cap.ROUND
+        strokeJoin = android.graphics.Paint.Join.ROUND
+    }
+    private val fill = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+        style = android.graphics.Paint.Style.FILL
+    }
+    override fun onDraw(canvas: android.graphics.Canvas) {
+        super.onDraw(canvas)
+        val d = resources.displayMetrics.density
+        val w = width.toFloat(); val h = height.toFloat()
+        val u = minOf(w, h) / 24f          // 24-unit grid
+        val ox = (w - 24 * u) / 2; val oy = (h - 24 * u) / 2
+        fun x(v: Float) = ox + v * u
+        fun y(v: Float) = oy + v * u
+        paint.color = color; paint.strokeWidth = 2f * u
+        fill.color = color
+        val path = android.graphics.Path()
+        when (kind) {
+            "accounts" -> {  // team: two people
+                canvas.drawCircle(x(9f), y(8f), 3.4f * u, paint)
+                path.moveTo(x(3.5f), y(20f)); path.cubicTo(x(3.5f), y(15.5f), x(6f), y(14f), x(9f), y(14f))
+                path.cubicTo(x(12f), y(14f), x(14.5f), y(15.5f), x(14.5f), y(20f))
+                canvas.drawPath(path, paint)
+                canvas.drawCircle(x(16.8f), y(9f), 2.7f * u, paint)
+                path.reset(); path.moveTo(x(16.2f), y(14.4f))
+                path.cubicTo(x(18.8f), y(14.8f), x(20.5f), y(16.6f), x(20.5f), y(20f))
+                canvas.drawPath(path, paint)
+            }
+            "office" -> {  // building
+                canvas.drawRoundRect(x(5f), y(4f), x(19f), y(20.5f), 1.6f * u, 1.6f * u, paint)
+                path.moveTo(x(9.5f), y(20.5f)); path.lineTo(x(9.5f), y(15.5f))
+                path.lineTo(x(14.5f), y(15.5f)); path.lineTo(x(14.5f), y(20.5f))
+                canvas.drawPath(path, paint)
+                listOf(8.6f to 8f, 12f to 8f, 15.4f to 8f, 8.6f to 11.6f, 15.4f to 11.6f)
+                    .forEach { (wx, wy) -> canvas.drawCircle(x(wx), y(wy), 0.95f * u, fill) }
+            }
+            "monitor" -> {  // pulse / chart
+                path.moveTo(x(3f), y(12f)); path.lineTo(x(8f), y(12f))
+                path.lineTo(x(10.5f), y(6.5f)); path.lineTo(x(13.5f), y(17.5f))
+                path.lineTo(x(16f), y(12f)); path.lineTo(x(21f), y(12f))
+                canvas.drawPath(path, paint)
+            }
+            "sessions" -> {  // chat bubbles / layers
+                canvas.drawRoundRect(x(3.5f), y(5f), x(16.5f), y(15f), 3f * u, 3f * u, paint)
+                path.moveTo(x(7f), y(15f)); path.lineTo(x(7f), y(19.5f)); path.lineTo(x(11f), y(15f))
+                canvas.drawPath(path, paint)
+                path.reset(); path.moveTo(x(17.5f), y(9.5f))
+                path.cubicTo(x(20f), y(10.2f), x(20.5f), y(12f), x(20.5f), y(14f))
+                path.cubicTo(x(20.5f), y(17.5f), x(18f), y(19.5f), x(14.5f), y(19.5f))
+                canvas.drawPath(path, paint)
+                listOf(7.2f, 10f, 12.8f).forEach { dx ->
+                    canvas.drawCircle(x(dx), y(10f), 1f * u, fill) }
+            }
+            else -> {  // settings gear
+                canvas.drawCircle(x(12f), y(12f), 3.2f * u, paint)
+                for (a in 0 until 8) {
+                    val ang = a * Math.PI / 4
+                    val c = kotlin.math.cos(ang).toFloat(); val sn = kotlin.math.sin(ang).toFloat()
+                    canvas.drawLine(x(12f + c * 5.6f), y(12f + sn * 5.6f),
+                        x(12f + c * 8.2f), y(12f + sn * 8.2f), paint)
+                }
+            }
+        }
     }
 }
