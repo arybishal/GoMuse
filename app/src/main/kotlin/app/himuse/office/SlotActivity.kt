@@ -133,12 +133,9 @@ abstract class SlotActivity : Activity() {
                 intArrayOf(Color.rgb(196, 232, 222), Color.rgb(214, 240, 232)))
             else -> GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
                 intArrayOf(Color.rgb(122, 52, 44), Color.rgb(62, 18, 48))) }
-        // Full screen (v0.3.3): pad only for display cutout (notch) +
-        // keyboard (IME), never for the hidden system bars, so the slim
-        // header and bottom action bar are never cut, the login form
-        // resizes above the keyboard, and layout does not jump when the
-        // transient bars appear on edge swipe.
-        applyCutoutImePadding(root)   // API-safe cutout+keyboard padding
+        // True edge-to-edge (v0.4.1): root background fills the whole
+        // display incl. status/cutout area (no dead band on top); only
+        // header/action-bar heights grow by the safe inset / keyboard.
 
         // Slim header: one row, fixed 56dp.
         val header = LinearLayout(this); header.orientation = LinearLayout.HORIZONTAL
@@ -209,6 +206,13 @@ abstract class SlotActivity : Activity() {
         actions.addView(View(this), LinearLayout.LayoutParams(dp(8), 1))
         actions.addView(chip(t("logout")) { confirmClear() })
         root.addView(actions, LinearLayout.LayoutParams(-1, dp(58)))
+        applyEdgeToEdgeInsets(root) { left, top, right, bottom, ime ->
+            header.setPadding(dp(10) + left, top, dp(10) + right, 0)
+            header.layoutParams = LinearLayout.LayoutParams(-1, dp(56) + top)
+            val extra = maxOf(bottom, ime)
+            actions.setPadding(dp(10) + left, dp(4), dp(10) + right, dp(8) + extra)
+            actions.layoutParams = LinearLayout.LayoutParams(-1, dp(58) + extra)
+        }
         setContentView(root)
     }
 

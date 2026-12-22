@@ -597,23 +597,36 @@ class MainActivity : Activity() {
             0 -> bgGrad(Color.rgb(122, 52, 44), Color.rgb(62, 18, 48))
             2 -> rounded(Color.WHITE, 0)   // Minimal Seto: solid white, no gradient
             else -> bgGrad(Color.rgb(196, 232, 222), Color.rgb(214, 240, 232)) }
-        // Full screen: pad only for display cutout (notch) + keyboard (IME),
-        // never for the hidden system bars, so headers/bottom nav/composers
-        // are never cut and layout does not jump when transient bars show.
-        applyCutoutImePadding(root)   // API-safe cutout+keyboard padding
+        // True edge-to-edge (v0.4.1): root background fills the WHOLE
+        // display incl. status/cutout area — no dead negative-space band
+        // on top. Only the scroll content gets safe top padding (cutout
+        // height), and clipToPadding=false lets scrolled content pass
+        // through that area instead of being clipped/cut at its edge.
         val scroll = ScrollView(this); scroll.isFillViewport = true
         scroll.clipToPadding = false
         val content = LinearLayout(this); content.orientation = LinearLayout.VERTICAL
         content.gravity = Gravity.TOP   // never centre/blank-shift content
-        // Bottom inset > nav height (120dp) so the last line/button always
-        // scrolls fully clear of the floating bottom navigation.
-        content.setPadding(dp(20), dp(18), dp(20), if (main) dp(152) else dp(24))
+        content.setPadding(dp(20), dp(14), dp(20), dp(28))
         scroll.addView(content, FrameLayout.LayoutParams(-1, -2))
-        root.addView(scroll, FrameLayout.LayoutParams(-1, -1))
+        // Column layout: scroll takes all space ABOVE the bottom nav,
+        // nav is FIXED at the very bottom (tala) and never floats over
+        // / covers a staff card — last card scrolls fully into view
+        // above the nav (Bishal: "nav bar lae tala fix gardeu").
+        val colL = LinearLayout(this); colL.orientation = LinearLayout.VERTICAL
+        colL.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
+        val nav = if (main) bottomNav() else null
+        if (nav != null) colL.addView(nav, LinearLayout.LayoutParams(-1, dp(112)))
+        root.addView(colL, FrameLayout.LayoutParams(-1, -1))
+        applyEdgeToEdgeInsets(root) { left, top, right, bottom, ime ->
+            content.setPadding(dp(20) + left, dp(14) + top,
+                dp(20) + right, dp(28) + maxOf(bottom, ime))
+            // Nav sits on the bottom edge; only a cutout/gesture-safe
+            // sliver is added inside it, never a floating gap.
+            nav?.setPadding(left, 0, right, bottom)
+        }
         // Every screen (incl. Social/Agent tab rebuilds) starts at top:
         // a restored scroll offset showed a blank white screen (v0.3.4).
         scroll.post { scroll.scrollTo(0, 0) }
-        if (main) root.addView(bottomNav(), FrameLayout.LayoutParams(-1, dp(120), Gravity.BOTTOM))
         return root to content
     }
     private fun bottomNav(): FrameLayout {
@@ -644,7 +657,7 @@ class MainActivity : Activity() {
             bar.addView(cell, weightLp(1f))
         }
         val barLp = FrameLayout.LayoutParams(-1, dp(80), Gravity.BOTTOM)
-        barLp.setMargins(dp(14), 0, dp(14), dp(12)); wrap.addView(bar, barLp)
+        barLp.setMargins(dp(14), 0, dp(14), dp(8)); wrap.addView(bar, barLp)
         val centre = tv("∿", 30f, Color.WHITE, bold = true); centre.gravity = Gravity.CENTER
         centre.background = circleBg(primary(), Color.WHITE); centre.isClickable = true
         centre.setOnClickListener { show("monitor") }
@@ -1123,8 +1136,8 @@ class MainActivity : Activity() {
             else if (yellow) bgGrad(Color.rgb(26, 24, 28), Color.rgb(18, 16, 20))
             else if (dark) bgGrad(Color.rgb(110, 46, 52), Color.rgb(58, 16, 50))
             else bgGrad(Color.rgb(196, 232, 222), Color.rgb(214, 240, 232))
-        // Full screen insets for chat screens too: cutout + keyboard only.
-        applyCutoutImePadding(root)   // API-safe cutout+keyboard padding
+        // Edge-to-edge chat: background to the top edge, header gets
+        // only cutout-safe top padding, composer rides above keyboard.
         val colL = LinearLayout(this); colL.orientation = LinearLayout.VERTICAL
         colL.addView(header)
         if (tabs != null) colL.addView(tabs)
@@ -1171,6 +1184,13 @@ class MainActivity : Activity() {
         composer.addView(send)
         colL.addView(composer)
         root.addView(colL, FrameLayout.LayoutParams(-1, -1))
+        val headerPad = header.paddingTop
+        applyEdgeToEdgeInsets(root) { left, top, right, bottom, ime ->
+            header.setPadding(header.paddingLeft, headerPad + top,
+                header.paddingRight, header.paddingBottom)
+            composer.setPadding(dp(16) + left, dp(10), dp(16) + right,
+                dp(14) + maxOf(bottom, ime))
+        }
         return root
     }
     private fun addMsgView(m: Msg, yellow: Boolean = false) {
@@ -1379,7 +1399,6 @@ class MainActivity : Activity() {
         root.background = if (minimal) rounded(Color.WHITE, 0)
             else if (dark) bgGrad(Color.rgb(110, 46, 52), Color.rgb(58, 16, 50))
             else bgGrad(Color.rgb(196, 232, 222), Color.rgb(214, 240, 232))
-        applyCutoutImePadding(root)
         val colL = LinearLayout(this); colL.orientation = LinearLayout.VERTICAL
         // Header: back, room name, round, final report
         val header = LinearLayout(this); header.orientation = LinearLayout.HORIZONTAL
@@ -1521,6 +1540,11 @@ class MainActivity : Activity() {
         composer.addView(send)
         colL.addView(composer)
         root.addView(colL, FrameLayout.LayoutParams(-1, -1))
+        applyEdgeToEdgeInsets(root) { left, top, right, bottom, ime ->
+            header.setPadding(dp(14) + left, dp(14) + top, dp(14) + right, dp(14))
+            composer.setPadding(dp(14) + left, dp(8), dp(14) + right,
+                dp(14) + maxOf(bottom, ime))
+        }
         setContentView(root)
     }
     /** Prompt with group context so accounts read each other's replies. */

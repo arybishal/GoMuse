@@ -83,34 +83,47 @@ fun Activity.applyGoMuseFullScreen() {
 }
 
 /**
- * Pad [root] only for display cutout (notch) + keyboard (IME), never
- * for hidden system bars, so headers/bottom nav/composers are not cut
- * and layout does not jump when transient bars appear.
- * API-safe: WindowInsets.Type is API 30+ only; older Android uses the
- * legacy cutout/system-window insets. Any failure = zero padding.
+ * True edge-to-edge insets (v0.4.1, Bishal screenshot 23:01): the root
+ * itself is NEVER padded — padding the root left a dead "negative
+ * space" band at the top (only background showed, scrolled content was
+ * clipped at the padding edge, "+ Muse Account thapa" cut) and lifted
+ * the bottom nav off the bottom edge over the staff cards.
+ * Instead the background fills the whole display (status/cutout area
+ * included) and callers apply ONLY the safe inset where content sits:
+ * top content padding = cutout top, bottom bar/composer padding =
+ * cutout bottom or keyboard (IME), whichever is larger.
+ * API-safe: WindowInsets.Type is API 30+ only and stays inside this
+ * guarded helper (v0.3.3 crash lesson); older Android uses the legacy
+ * display-cutout insets and adjustResize for the keyboard.
+ * Any failure = zero insets, never a crash.
+ * onInsets(left, top, right, bottom, imeBottom) in px.
  */
-fun applyCutoutImePadding(root: View) {
+fun applyEdgeToEdgeInsets(root: View,
+                          onInsets: (Int, Int, Int, Int, Int) -> Unit) {
     try {
-        root.setOnApplyWindowInsetsListener { v, insets ->
+        root.setOnApplyWindowInsetsListener { _, insets ->
             try {
-                var left = 0; var top = 0; var right = 0; var bottom = 0
+                var left = 0; var top = 0; var right = 0
+                var bottom = 0; var ime = 0
                 if (Build.VERSION.SDK_INT >= 30) {
                     val cut = insets.getInsets(WindowInsets.Type.displayCutout())
-                    val ime = insets.getInsets(WindowInsets.Type.ime())
+                    ime = insets.getInsets(WindowInsets.Type.ime()).bottom
                     left = cut.left; top = cut.top; right = cut.right
-                    bottom = maxOf(cut.bottom, ime.bottom)
+                    bottom = cut.bottom
                 } else {
                     val cut = insets.displayCutout
                     if (cut != null) {
                         left = cut.safeInsetLeft; top = cut.safeInsetTop
                         right = cut.safeInsetRight; bottom = cut.safeInsetBottom
                     }
-                    @Suppress("DEPRECATION")
-                    bottom = maxOf(bottom, insets.systemWindowInsetBottom)
+                    // Keyboard on API < 30: adjustResize shrinks the
+                    // window, so no extra IME padding (systemWindow
+                    // insets would add a dead nav-bar-sized band).
+                    ime = 0
                 }
-                v.setPadding(left, top, right, bottom)
+                onInsets(left, top, right, bottom, ime)
             } catch (_: Throwable) {
-                try { v.setPadding(0, 0, 0, 0) } catch (_: Throwable) {}
+                try { onInsets(0, 0, 0, 0, 0) } catch (_: Throwable) {}
             }
             insets
         }

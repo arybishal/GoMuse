@@ -1,4 +1,4 @@
-# GoMuse v0.4.0 — Pixel Office Farkiyo, Muse Talk Group Chat (multi-login slots, in-app updater)
+# GoMuse v0.4.1 — Pixel Office Farkiyo, Muse Talk Group Chat (multi-login slots, in-app updater)
 
 One workspace. Multiple AI assistants. Collaborative work.
 
@@ -66,6 +66,16 @@ into Muse Talk. Task status: Prepared → Sent → Report received → Done;
 the final report is compiled in the group chat. Muse employees never get
 fake/simulated replies; only Agent Talk model replies are simulated (and
 labelled) until API keys connect.
+
+## What works in v0.4.1
+
+- **v0.4.1 Manager mascot icon:** Bishal-chosen Mascot 2 (fluffy cream,
+  glasses + headset, coral) is the launcher/adaptive/round icon.
+- **v0.4.1 true edge-to-edge layout:** background/content fills the whole
+  display incl. status/cutout area (no dead negative-space band on top,
+  nothing clipped when scrolling); bottom nav fixed at the very bottom
+  in the layout column, never floating over staff cards — last card
+  scrolls fully into view above it. All screens incl. chat + slot login.
 
 ## What works in v0.4.0
 
@@ -233,7 +243,7 @@ real employees/tasks/theme/login sessions; old example/demo data is purged
 automatically on first launch.
 
 ```sh
-python3 build.py   # smoke APK first, then ~/workspace/GoMuse-v0.3.4.apk
+python3 build.py   # smoke APK first, then ~/workspace/GoMuse-v0.4.1.apk
 ```
 
 Manual pipeline (no Gradle): aapt2 → kotlinc → javac (R.java) → d8 →
