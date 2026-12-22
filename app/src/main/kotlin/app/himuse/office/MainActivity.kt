@@ -56,6 +56,11 @@ data class RoomMsg(var id: Long, var roomId: Long, var senderId: Long,
 data class Msg(val sender: String, val text: String, val time: String, val color: Int, val own: Boolean = false)
 
 class MainActivity : Activity() {
+    // Bottom nav (v0.4.4): full-width bar tala edge ma, centre button
+    // bar mathi raised. Wrap = bar + raised bhag; wrap transparent,
+    // pachhadi content dekhchha.
+    private val NAV_BAR_H = 72
+    private val NAV_WRAP_H = 96
     private val handler = Handler(Looper.getMainLooper())
     // Theme: 0 = Gadha (dark plum reference), 1 = Halka (light mint
     // reference), 2 = Minimal Seto (white bg, black font, flat, no gradient).
@@ -533,6 +538,15 @@ class MainActivity : Activity() {
         if (stroke != 0) g.setStroke(dp(1), stroke)
         return g
     }
+    /** Mathi matra rounded (bottom nav: tala edge ma tansine full-width bar). */
+    private fun roundedTop(color: Int, radius: Int, stroke: Int = 0): GradientDrawable {
+        val g = GradientDrawable(); g.shape = GradientDrawable.RECTANGLE
+        val r = dp(radius).toFloat()
+        g.cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
+        g.setColor(color)
+        if (stroke != 0) g.setStroke(dp(1), stroke)
+        return g
+    }
     private fun circleBg(color: Int, stroke: Int = 0): GradientDrawable {
         val g = GradientDrawable(); g.shape = GradientDrawable.OVAL; g.setColor(color)
         if (stroke != 0) g.setStroke(dp(3), stroke)
@@ -677,23 +691,34 @@ class MainActivity : Activity() {
         scroll.clipToPadding = false
         val content = LinearLayout(this); content.orientation = LinearLayout.VERTICAL
         content.gravity = Gravity.TOP   // never centre/blank-shift content
-        content.setPadding(dp(20), dp(14), dp(20), dp(28))
+        // Bottom padding = nav height + margin, taki antim card nav
+        // mathi purai scroll bhayera dekhiyos (nav le nachhopos).
+        val navH = if (main) NAV_WRAP_H else 0
+        content.setPadding(dp(20), dp(14), dp(20), dp(20 + navH))
         scroll.addView(content, FrameLayout.LayoutParams(-1, -2))
-        // Column layout: scroll takes all space ABOVE the bottom nav,
-        // nav is FIXED at the very bottom (tala) and never floats over
-        // / covers a staff card — last card scrolls fully into view
-        // above the nav (Bishal: "nav bar lae tala fix gardeu").
-        val colL = LinearLayout(this); colL.orientation = LinearLayout.VERTICAL
-        colL.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
+        // v0.4.4 nav fix (Bishal): floating rounded pill + pachhadi ko
+        // background band hatyo. Scroll purai screen bhari chha, nav
+        // tala bottom edge mai anchored full-width bar bhayera overlay
+        // baschha — raised centre button waripari ko transparent thau
+        // bata pachhadi ko content dekhchha, kunai extra band chhaina.
+        root.addView(scroll, FrameLayout.LayoutParams(-1, -1))
         val nav = if (main) bottomNav() else null
-        if (nav != null) colL.addView(nav, LinearLayout.LayoutParams(-1, dp(112)))
-        root.addView(colL, FrameLayout.LayoutParams(-1, -1))
+        if (nav != null) root.addView(nav, FrameLayout.LayoutParams(
+            -1, dp(NAV_WRAP_H), Gravity.BOTTOM))
         applyEdgeToEdgeInsets(root) { left, top, right, bottom, ime ->
             content.setPadding(dp(20) + left, dp(14) + top,
-                dp(20) + right, dp(28) + maxOf(bottom, ime))
-            // Nav sits on the bottom edge; only a cutout/gesture-safe
-            // sliver is added inside it, never a floating gap.
-            nav?.setPadding(left, 0, right, bottom)
+                dp(20) + right, dp(20 + navH) + maxOf(bottom, ime))
+            // Gesture/cutout sliver nav bhitra nai: bar ko background
+            // tala edge samma pugchha, bhitra ko padding matra badchha
+            // (bar tala bata uthdaina, pachhadi band bandaina).
+            if (nav != null) {
+                nav.layoutParams = FrameLayout.LayoutParams(
+                    -1, dp(NAV_WRAP_H) + bottom, Gravity.BOTTOM)
+                val bar = nav.getChildAt(0)
+                bar.layoutParams = FrameLayout.LayoutParams(
+                    -1, dp(NAV_BAR_H) + bottom, Gravity.BOTTOM)
+                bar.setPadding(left, dp(6), right, dp(10) + bottom)
+            }
         }
         // Scroll position preserve (v0.4.2): tab switch / theme / lang /
         // bottom-nav rebuild ma user jaha chha tehi baschha, afai top
@@ -705,16 +730,21 @@ class MainActivity : Activity() {
         return root to content
     }
     private fun bottomNav(): FrameLayout {
+        // Wrap transparent chha — pachhadi ko content dekhchha, kunai
+        // background band chhaina (v0.4.4).
         val wrap = FrameLayout(this)
         val bar = LinearLayout(this); bar.orientation = LinearLayout.HORIZONTAL
         // Bottom-align cells so every label shares one baseline low in the
         // bar, fully below the raised centre button (never covered by it).
         bar.gravity = Gravity.BOTTOM
         bar.setPadding(0, dp(6), 0, dp(10))
-        bar.background = rounded(when (themeMode) {
-                0 -> Color.argb(240, 52, 24, 42); 2 -> Color.rgb(245, 245, 245)
-                else -> Color.WHITE }, 40,
+        // Full-width bar, mathi matra halka rounded + top border,
+        // tala/left/right screen edge mai tansine (floating pill hoina).
+        bar.background = roundedTop(when (themeMode) {
+                0 -> Color.rgb(52, 24, 42); 2 -> Color.rgb(245, 245, 245)
+                else -> Color.WHITE }, 24,
             if (dark) Color.argb(70, 255, 255, 255) else Color.argb(45, 0, 0, 0))
+        bar.elevation = dp(8).toFloat()
         val items = listOf(t("accounts") to "accounts", t("office") to "office",
             t("monitor") to "monitor", t("sessions") to "sessions", t("settings") to "settings")
         val kinds = listOf("accounts", "office", "monitor", "sessions", "settings")
@@ -728,25 +758,28 @@ class MainActivity : Activity() {
                     if (active) (if (minimal) Color.rgb(17,17,17) else coral) else sub())
                 icon.layoutParams = lp(26, 26)
                 cell.addView(icon)
-            } else cell.addView(spacer(34))
+            } else cell.addView(spacer(26))
             cell.addView(tv(label, 12.5f, if (active) fg() else sub(), bold = active).apply {
                 gravity = Gravity.CENTER; isSingleLine = true })
             val dot = View(this); dot.background = circleBg(if (active) accent() else Color.TRANSPARENT)
             dot.layoutParams = lp(6, 6, 0, 3); cell.addView(dot)
             bar.addView(cell, weightLp(1f))
         }
-        val barLp = FrameLayout.LayoutParams(-1, dp(80), Gravity.BOTTOM)
-        barLp.setMargins(dp(14), 0, dp(14), dp(8)); wrap.addView(bar, barLp)
+        // Margin chhaina: bar screen ko tala/left/right edge mai baschha,
+        // width purai use garchha.
+        wrap.addView(bar, FrameLayout.LayoutParams(-1, dp(NAV_BAR_H), Gravity.BOTTOM))
         val centre = FrameLayout(this)
         centre.background = circleBg(primary(), Color.WHITE); centre.isClickable = true
+        centre.elevation = dp(10).toFloat()
         centre.setOnClickListener { show("monitor") }
         val centreIcon = NavIconView(this, "monitor", Color.WHITE)
-        centreIcon.layoutParams = FrameLayout.LayoutParams(dp(32), dp(32),
+        centreIcon.layoutParams = FrameLayout.LayoutParams(dp(30), dp(30),
             Gravity.CENTER)
         centre.addView(centreIcon)
-        // 64dp raised button: overlaps the bar top only, its bottom edge
-        // stays above the Monitor label baseline row.
-        val cLp = FrameLayout.LayoutParams(dp(64), dp(64), Gravity.TOP or Gravity.CENTER_HORIZONTAL)
+        // 60dp raised button: bar mathi 24dp uthchha, tala ko bhag bar
+        // bhitra baschha; Monitor label nachhopne, content nachhopne
+        // (content bottom padding = nav height chha).
+        val cLp = FrameLayout.LayoutParams(dp(60), dp(60), Gravity.TOP or Gravity.CENTER_HORIZONTAL)
         wrap.addView(centre, cLp)
         return wrap
     }
@@ -1020,11 +1053,18 @@ class MainActivity : Activity() {
      *  > login baki > Boss desk > kaam (pending task) > khali interaction. */
     private fun pixelWorkers(): List<PixelWorker> {
         val pending = tasks.filter { it.status == "Prepared" || it.status == "Sent" }
+        // Meeting stage animation (v0.4.4): broadcast/staff group msg/
+        // report = meeting room; kaam baadne/staff-staff = desk typing
+        // (WORK, tala pending bata); report final = Manager/Boss najik
+        // (meeting room).
+        val meetingStages = setOf("meetBroadcast", "meetStaffMsg",
+            "meetReport", "meetFinal")
         val meetingRoomIds = pending.filter { it.roomId >= 0 }
             .groupBy { it.roomId }.filter { (rid, ts) ->
                 val room = rooms.firstOrNull { it.id == rid }
                 room != null && room.memberIds.size >= 2 &&
-                    (ts.any { it.stage.startsWith("boss") } || ts.size >= 2)
+                    (ts.any { it.stage.startsWith("boss") || it.stage in meetingStages } ||
+                     ts.count { !it.stage.startsWith("meet") } >= 2)
             }.keys
         val meetingIds = rooms.filter { it.id in meetingRoomIds }
             .flatMap { it.memberIds }.toSet()
@@ -1596,13 +1636,13 @@ class MainActivity : Activity() {
                 if (minimal) sub() else Color.rgb(90, 78, 30)))
             .apply { layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
                 .apply { setMargins(dp(10), 0, 0, 0) } })
-        header.addView(tv(tr("Boss kaam", "Boss task"), 13f,
+        header.addView(tv(tr("🤝 Meeting", "🤝 Meeting"), 13f,
             if (minimal) Color.WHITE else Color.rgb(30, 28, 24), bold = true).apply {
             background = rounded(if (minimal) Color.rgb(17, 17, 17)
                 else Color.argb(70, 0, 0, 0), 20)
             setPadding(dp(12), dp(8), dp(12), dp(8)); isClickable = true
             layoutParams = lp(-2, -2, 0, 0, 8)
-            setOnClickListener { bossWorkDialog(room) } })
+            setOnClickListener { meetingDialog(room) } })
         val hasReply = roomMsgs.any { it.roomId == room.id && it.senderId > 0 }
         header.addView(tv(tr("Final report", "Final report"), 13f,
             if (minimal) Color.WHITE else Color.rgb(30, 28, 24), bold = true).apply {
@@ -1646,7 +1686,7 @@ class MainActivity : Activity() {
             12.5f, sub()).apply { setPadding(dp(18), dp(6), dp(18), 0) })
         // Boss approve = Done (Manager final report aayepachi)
         val awaitingApproval = tasks.any { it.roomId == room.id &&
-            it.stage == "bossFinal" && it.status == "Done" } &&
+            (it.stage == "bossFinal" || it.stage == "meetFinal") && it.status == "Done" } &&
             roomMsgs.none { it.roomId == room.id && it.text.startsWith("BOSS APPROVE") &&
                 it.round == room.round }
         if (awaitingApproval) {
@@ -1661,10 +1701,13 @@ class MainActivity : Activity() {
                     "BOSS APPROVE = DONE ✓ — " + tr("kaam sakiyo, Monitor ma Done dekhchha.",
                         "work complete, Monitor shows Done."),
                     room.round, "Done", now()))
-                tasks.filter { it.roomId == room.id && it.stage.startsWith("boss") }
+                tasks.filter { it.roomId == room.id &&
+                    (it.stage.startsWith("boss") || it.stage.startsWith("meet")) }
                     .forEach { it.status = "Done" }
+                setMeetingStage(room, 7)
                 save(); show("room", push = false)
-                toast(tr("Boss approve bhayo — Done ✓", "Boss approved — Done ✓"))
+                toast(tr("Boss approve bhayo — Done ✓ Meeting sakiyo (Stage 7)",
+                    "Boss approved — Done ✓ Meeting complete (Stage 7)"))
             }
             colL.addView(approve)
         }
@@ -1698,6 +1741,7 @@ class MainActivity : Activity() {
             "The app never auto-sends (no auto-send/scraping) — to keep your account safe."),
             13.5f, fg()).apply { layoutParams = lp(-1, -2, 0, 8) })
         box.addView(guide)
+        box.addView(meetingCard(room))
         msgs.forEach { box.addView(roomMsgView(it)) }
         // Pending staff cards thread mai: thulo button, status safa.
         val roomTasks = tasks.filter { it.roomId == room.id && it.round == room.round }
@@ -1712,7 +1756,8 @@ class MainActivity : Activity() {
             cardL.background = rounded(card(), 24); cardL.setPadding(dp(16), dp(13), dp(16), dp(13))
             cardL.layoutParams = lp(-1, -2, 0, 12)
             cardL.addView(row(avatarFor(e, 44),
-                col(tv(e.name, 17f, fg(), bold = true), tv(statusTxt, 13f, sub()))
+                col(tv(e.name, 17f, fg(), bold = true), tv(statusTxt, 13f, sub()),
+                    tv(t.title, 12.5f, sub()).apply { maxLines = 2 })
                     .apply { layoutParams = lp(-2, -2, 12).apply { weight = 1f; width = 0 } }))
             if (t.status != "Done") {
                 val btns = LinearLayout(this); btns.orientation = LinearLayout.HORIZONTAL
@@ -1865,6 +1910,394 @@ class MainActivity : Activity() {
             "Ready — tap each staff's Open slot + copy below, paste/send, add the reply"))
         show("room", push = false)
     }
+    // ---------- OFFICE WORKFLOW 7 stage (v0.4.4, OFFICE_WORKFLOW_PLAN) ----------
+    // 1 Boss broadcast sabai lai individual · 2 Staff group msg sabai lai ·
+    // 3 Manager kaam baadne · 4 Kaam + staff-staff msg · 5 Manager lai
+    // report · 6 Boss result + approve · 7 Sakiyo. Guided manual relay:
+    // app tayar garchha, Bishal slot ma paste/send + jawaf hala garchha.
+    private val meetStages = listOf(
+        "meetBroadcast" to "1 Broadcast", "meetStaffMsg" to "2 Group msg",
+        "meetAssign" to "3 Kaam baadne", "meetStaffStaff" to "4 Kaam/Kura",
+        "meetReport" to "5 Report", "meetFinal" to "6 Result",
+        "meetDone" to "7 Sakiyo")
+    private fun meetingStage(room: ChatRoom): Int {
+        var stage = 1
+        roomMsgs.filter { it.roomId == room.id && it.round == room.round }
+            .forEach { m ->
+                if (m.text.startsWith("◉ Stage "))
+                    m.text.removePrefix("◉ Stage ").takeWhile { it.isDigit() }
+                        .toIntOrNull()?.let { stage = maxOf(stage, it) }
+            }
+        return stage.coerceIn(1, 7)
+    }
+    private fun setMeetingStage(room: ChatRoom, stage: Int) {
+        roomMsgs.add(RoomMsg(System.currentTimeMillis(), room.id, -2, "GoMuse",
+            "◉ Stage $stage — ${meetStages[stage - 1].second}", room.round, "", now()))
+        save()
+    }
+    private fun stageStatus(room: ChatRoom, stageKey: String): String {
+        val ts = tasks.filter { it.roomId == room.id && it.round == room.round &&
+            it.stage == stageKey }
+        if (ts.isEmpty()) return tr("Baki", "Pending")
+        val done = ts.count { it.status == "Done" }
+        return if (done == ts.size) tr("Sakiyo ✓", "Done ✓")
+            else tr("Chaliraheko $done/${ts.size}", "In progress $done/${ts.size}")
+    }
+    private fun meetingCard(room: ChatRoom): LinearLayout {
+        val cur = meetingStage(room)
+        val cardL = LinearLayout(this); cardL.orientation = LinearLayout.VERTICAL
+        cardL.background = rounded(card(), 24); cardL.setPadding(dp(16), dp(14), dp(16), dp(14))
+        cardL.layoutParams = lp(-1, -2, 0, 12)
+        cardL.addView(tv(tr("🤝 Meeting workflow — Stage $cur/7",
+            "🤝 Meeting workflow — Stage $cur/7"), 17f, fg(), bold = true))
+        // Stage bar: ahile ko stage highlight, sakiyeko ma ✓
+        val bar = LinearLayout(this); bar.orientation = LinearLayout.HORIZONTAL
+        bar.setPadding(0, dp(10), 0, dp(4))
+        meetStages.forEachIndexed { i, (key, label) ->
+            val n = i + 1
+            val doneStage = n < cur || stageStatus(room, key).startsWith("Sakiyo") ||
+                stageStatus(room, key).startsWith("Done")
+            val chip = tv((if (doneStage && n != cur) "✓ " else "") + label, 12.5f,
+                if (n == cur) Color.WHITE else fg(), bold = n == cur)
+            chip.background = rounded(if (n == cur) primary() else pill(), 18)
+            chip.setPadding(dp(11), dp(7), dp(11), dp(7)); chip.isClickable = true
+            chip.setOnClickListener { meetingStageAction(room, n) }
+            bar.addView(chip, lp(-2, -2, 0, 0, 7))
+        }
+        val barScroll = HorizontalScrollView(this)
+        barScroll.isHorizontalScrollBarEnabled = false; barScroll.addView(bar)
+        cardL.addView(barScroll)
+        val desc = when (cur) {
+            1 -> tr("Boss le meeting ko msg lekha — sabai staff lai individual card tayar hunchha, sabai meeting room ma baschhan.",
+                "Boss writes the meeting message — individual cards for every staff, everyone in the meeting room.")
+            2 -> tr("Ek staff le group ma msg garna sakchha — msg sabai aru staff lai jancha.",
+                "One staff can message the group — it goes to all other staff.")
+            3 -> tr("Manager le harek staff lai afno-afno kaam dinchha. Tespachi sabai desk farkera typing.",
+                "The Manager gives each staff their own work. Then everyone back to desks, typing.")
+            4 -> tr("Staff desk ma kaam garchha. Ek staff le arko lai direct msg garna sakchha (sahayog/prashna).",
+                "Staff work at desks. One staff can message another directly (help/question).")
+            5 -> tr("Boss le bhane jasari: sabai staff le Manager lai report garchhan. Manager le final result tayar garchha.",
+                "As the Boss directed: every staff reports to the Manager, who prepares the final result.")
+            6 -> tr("Final result Boss lai. Boss approve = Done. Nabhaye Stage 1 bata naya round.",
+                "Final result to the Boss. Boss approve = Done, otherwise a new round from Stage 1.")
+            else -> tr("Meeting sakiyo ✓ Sabai desk/lounge farkiye. Thread ma purai record baschha.",
+                "Meeting done ✓ Everyone back to desk/lounge. Full record stays in the thread.")
+        }
+        cardL.addView(tv(desc, 13.5f, sub()).apply { layoutParams = lp(-1, -2, 0, 8) })
+        cardL.addView(tv(tr("Status: ", "Status: ") +
+            stageStatus(room, meetStages[cur - 1].first), 13f, fg(), bold = true)
+            .apply { layoutParams = lp(-1, -2, 0, 6) })
+        // Stage anusar button matra (confuse nahos)
+        val primaryLabel = when (cur) {
+            1 -> tr("📢 Boss broadcast lekha", "📢 Write Boss broadcast")
+            2 -> tr("💬 Staff bata group msg", "💬 Group msg from a staff")
+            3 -> tr("🧑‍💼 Manager: kaam baada", "🧑‍💼 Manager: divide work")
+            4 -> tr("✉️ Staff lai direct msg", "✉️ Direct msg to a staff")
+            5 -> tr("📋 Manager lai report suru gara", "📋 Start reports to Manager")
+            6 -> tr("🏆 Boss lai result / Approve", "🏆 Result to Boss / Approve")
+            else -> tr("🔁 Naya meeting suru gara", "🔁 Start a new meeting")
+        }
+        val btn = tv(primaryLabel, 15.5f, Color.WHITE, bold = true)
+        btn.gravity = Gravity.CENTER; btn.background = rounded(primary(), 26)
+        btn.setPadding(dp(16), dp(14), dp(16), dp(14))
+        btn.layoutParams = lp(-1, -2, 0, 12); btn.isClickable = true
+        btn.setOnClickListener { meetingStageAction(room, cur) }
+        cardL.addView(btn)
+        if (cur < 7) {
+            val next = tv(tr("Agadi badha ▶ Stage ${cur + 1}", "Next ▶ Stage ${cur + 1}"),
+                14f, fg(), bold = true)
+            next.gravity = Gravity.CENTER; next.background = rounded(pill(), 24)
+            next.setPadding(dp(14), dp(11), dp(14), dp(11))
+            next.layoutParams = lp(-1, -2, 0, 8); next.isClickable = true
+            next.setOnClickListener {
+                setMeetingStage(room, cur + 1); show("room", push = false)
+            }
+            cardL.addView(next)
+        }
+        return cardL
+    }
+    private fun meetingDialog(room: ChatRoom) {
+        val cur = meetingStage(room)
+        val items = meetStages.mapIndexed { i, (key, label) ->
+            "$label — ${stageStatus(room, key)}" + if (i + 1 == cur) "  ◀ ahile" else ""
+        }.toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle(tr("🤝 Meeting workflow (Stage $cur/7)", "🤝 Meeting workflow (Stage $cur/7)"))
+            .setItems(items) { _, which -> meetingStageAction(room, which + 1) }
+            .setNegativeButton(t("close"), null).show()
+    }
+    private fun meetingStageAction(room: ChatRoom, stage: Int) {
+        if (roomMembers(room).isEmpty()) {
+            toast(tr("Member chhaina — staff add gara", "No members — add staff first")); return
+        }
+        when (stage) {
+            1 -> meetBroadcastDialog(room)
+            2 -> meetStaffMsgDialog(room)
+            3 -> meetAssignDialog(room)
+            4 -> meetStaffStaffDialog(room)
+            5 -> meetReportDialog(room)
+            6 -> meetResultAction(room)
+            else -> {
+                room.round += 1; setMeetingStage(room, 1)
+                toast(tr("Naya meeting — Round ${room.round}, Stage 1 Boss broadcast",
+                    "New meeting — Round ${room.round}, Stage 1 Boss broadcast"))
+                show("room", push = false)
+            }
+        }
+    }
+    /** Manual mode: message jastako testai. Template: context sahit. */
+    private fun meetPrepared(e: Employee, room: ChatRoom, msg: String, from: String): String =
+        if (manualMode) msg else tr(
+            "Hi ${e.name}, timi $officeName ko ${e.role} hau. \"${room.name}\" meeting (Round ${room.round}) ma $from ko message:\n\n$msg\n\nAfno responsibility bata jawaf/report deu — jawaf group thread ma jancha.",
+            "Hi ${e.name}, you are the ${e.role} in $officeName. In the \"${room.name}\" meeting (Round ${room.round}), message from $from:\n\n$msg\n\nReply/report from your responsibility — it goes into the group thread.")
+    private fun createMeetTasks(room: ChatRoom, stageKey: String, stageNum: Int,
+            targets: List<Employee>, title: String,
+            preparedFor: (Employee) -> String, managerId: Long = -1) {
+        targets.forEachIndexed { i, e ->
+            tasks.add(TaskItem(System.currentTimeMillis() + 60 + i, e.id, title,
+                "Prepared", "", preparedFor(e), room.id, room.round,
+                stage = stageKey, bossManagerId = managerId))
+            e.status = "Task prepared"
+        }
+        if (meetingStage(room) < stageNum) setMeetingStage(room, stageNum)
+        save(); show("room", push = false)
+        toast(tr("Tayar bhayo — tala harek staff ko \"Slot khola + copy\" thicha, paste/send gara, jawaf hala",
+            "Ready — tap each staff's Open slot + copy below, paste/send, add the reply"))
+    }
+    private fun msgInput(hint: String, preset: String = ""): EditText {
+        val input = EditText(this); input.hint = hint; input.textSize = 15.5f
+        input.minLines = 2; if (preset.isNotBlank()) input.setText(preset)
+        input.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
+        input.layoutParams = lp(-1, -2, 0, 12); return input
+    }
+    private fun pickRadio(members: List<Employee>, preferLevel: String,
+            excludeId: Long = -1): Pair<RadioGroup, List<Pair<Employee, RadioButton>>> {
+        val group = RadioGroup(this); val radios = mutableListOf<Pair<Employee, RadioButton>>()
+        members.filter { it.id != excludeId }.forEach { e ->
+            val rb = RadioButton(this)
+            rb.text = "${e.name} — ${e.role} · ${e.level}"; rb.textSize = 15f
+            rb.isChecked = e.level == preferLevel && radios.none { it.second.isChecked }
+            group.addView(rb); radios.add(e to rb)
+        }
+        if (radios.none { it.second.isChecked }) radios.firstOrNull()?.second?.isChecked = true
+        return group to radios
+    }
+    private fun dialogBox(vararg views: View): ScrollView {
+        val box = LinearLayout(this); box.orientation = LinearLayout.VERTICAL
+        box.setPadding(dp(22), dp(8), dp(22), dp(8))
+        views.forEach { box.addView(it) }
+        val sv = ScrollView(this); sv.addView(box); return sv
+    }
+    // Stage 1 — Boss broadcast sabai lai individual
+    private fun meetBroadcastDialog(room: ChatRoom) {
+        val members = roomMembers(room)
+        val input = msgInput(tr("Boss ko broadcast msg lekha (meeting ko bishaya/kaam)…",
+            "Write the Boss broadcast (meeting topic/work)…"))
+        val note = tv(tr("Yo msg sabai ${members.size} staff lai individual card bhayera jancha. Sabai meeting room animation ma baschhan.",
+            "This goes as an individual card to all ${members.size} staff. Everyone sits in the meeting room."),
+            13.5f, Color.GRAY)
+        AlertDialog.Builder(this)
+            .setTitle(tr("Stage 1 — Boss broadcast", "Stage 1 — Boss broadcast"))
+            .setView(dialogBox(note, input))
+            .setPositiveButton(tr("Sabai lai tayar gara", "Prepare for everyone")) { _, _ ->
+                val msg = input.text.toString().trim()
+                if (msg.isEmpty()) { toast(t("writeFirst")); return@setPositiveButton }
+                roomMsgs.add(RoomMsg(System.currentTimeMillis(), room.id, -1,
+                    tr("Boss", "Boss"), "📢 " + msg, room.round, "Sent", now()))
+                createMeetTasks(room, "meetBroadcast", 1, members,
+                    tr("Boss broadcast: $msg", "Boss broadcast: $msg"),
+                    { e -> meetPrepared(e, room, msg, tr("Boss", "Boss")) })
+            }
+            .setNegativeButton(t("cancel"), null).show()
+    }
+    // Stage 2 — ek staff ko group msg sabai aru lai
+    private fun meetStaffMsgDialog(room: ChatRoom) {
+        val members = roomMembers(room)
+        val (group, radios) = pickRadio(members, "Staff")
+        val input = msgInput(tr("Group msg lekha…", "Write the group message…"))
+        AlertDialog.Builder(this)
+            .setTitle(tr("Stage 2 — Staff group msg", "Stage 2 — Staff group message"))
+            .setView(dialogBox(
+                tv(tr("Pathaune staff chhana:", "Pick the sending staff:"), 15f,
+                    Color.rgb(40, 36, 40), bold = true), group, input))
+            .setPositiveButton(tr("Sabai aru lai tayar gara", "Prepare for all others")) { _, _ ->
+                val sender = radios.firstOrNull { it.second.isChecked }?.first
+                val msg = input.text.toString().trim()
+                if (sender == null || msg.isEmpty()) { toast(t("writeFirst")); return@setPositiveButton }
+                roomMsgs.add(RoomMsg(System.currentTimeMillis(), room.id, sender.id,
+                    sender.name, "💬 " + msg, room.round, "Sent", now()))
+                createMeetTasks(room, "meetStaffMsg", 2,
+                    members.filter { it.id != sender.id },
+                    tr("${sender.name} ko group msg: $msg", "${sender.name}'s group msg: $msg"),
+                    { e -> meetPrepared(e, room, msg, sender.name) })
+            }
+            .setNegativeButton(t("cancel"), null).show()
+    }
+    // Stage 3 — Manager le harek staff lai alag kaam
+    private fun meetAssignDialog(room: ChatRoom) {
+        val members = roomMembers(room)
+        val (group, radios) = pickRadio(members, "Manager")
+        val workInputs = members.map { e ->
+            e to msgInput(tr("${e.name} (${e.role}) ko kaam lekha…",
+                "Work for ${e.name} (${e.role})…")).apply { minLines = 1 }
+        }
+        val views = mutableListOf<View>(
+            tv(tr("Manager chhana:", "Pick the Manager:"), 15f,
+                Color.rgb(40, 36, 40), bold = true), group,
+            tv(tr("Harek staff ko afno kaam lekha (khali chhodyo bhane tyo staff lai kaam jadaina):",
+                "Write each staff's own work (leave empty to skip that staff):"),
+                13.5f, Color.GRAY).apply { layoutParams = lp(-1, -2, 0, 12) })
+        workInputs.forEach { views.add(it.second) }
+        AlertDialog.Builder(this)
+            .setTitle(tr("Stage 3 — Manager kaam baadne", "Stage 3 — Manager divides work"))
+            .setView(dialogBox(*views.toTypedArray()))
+            .setPositiveButton(tr("Kaam card tayar gara", "Prepare work cards")) { _, _ ->
+                val manager = radios.firstOrNull { it.second.isChecked }?.first
+                val assigned = workInputs.filter { (e, inp) ->
+                    e.id != manager?.id && inp.text.toString().trim().isNotEmpty() }
+                if (manager == null || assigned.isEmpty()) {
+                    toast(tr("Manager ra kamti ma euta kaam lekha",
+                        "Pick a Manager and write at least one work item"))
+                    return@setPositiveButton
+                }
+                roomMsgs.add(RoomMsg(System.currentTimeMillis(), room.id, manager.id,
+                    manager.name, tr("🧑‍💼 Kaam baadiyo:\n", "🧑‍💼 Work divided:\n") +
+                    assigned.joinToString("\n") { (e, inp) -> "• ${e.name}: ${inp.text.toString().trim()}" },
+                    room.round, "Sent", now()))
+                val workById = assigned.associate { it.first.id to it.second.text.toString().trim() }
+                createMeetTasks(room, "meetAssign", 3, assigned.map { it.first },
+                    tr("Manager ${manager.name} ko kaam", "Work from Manager ${manager.name}"),
+                    { e -> meetPrepared(e, room, workById[e.id] ?: "", manager.name) },
+                    managerId = manager.id)
+            }
+            .setNegativeButton(t("cancel"), null).show()
+    }
+    // Stage 4 — staff -> staff direct msg
+    private fun meetStaffStaffDialog(room: ChatRoom) {
+        val members = roomMembers(room)
+        val (fromGroup, fromRadios) = pickRadio(members, "Staff")
+        val (toGroup, toRadios) = pickRadio(members, "Staff")
+        val input = msgInput(tr("Msg lekha…", "Write the message…"))
+        AlertDialog.Builder(this)
+            .setTitle(tr("Stage 4 — Staff lai direct msg", "Stage 4 — Direct staff message"))
+            .setView(dialogBox(
+                tv(tr("Pathaune staff:", "From staff:"), 15f, Color.rgb(40, 36, 40), bold = true),
+                fromGroup,
+                tv(tr("Paune staff:", "To staff:"), 15f, Color.rgb(40, 36, 40), bold = true)
+                    .apply { layoutParams = lp(-1, -2, 0, 10) },
+                toGroup, input))
+            .setPositiveButton(tr("Tayar gara", "Prepare")) { _, _ ->
+                val from = fromRadios.firstOrNull { it.second.isChecked }?.first
+                val to = toRadios.firstOrNull { it.second.isChecked }?.first
+                val msg = input.text.toString().trim()
+                if (from == null || to == null || msg.isEmpty()) { toast(t("writeFirst")); return@setPositiveButton }
+                if (from.id == to.id) {
+                    toast(tr("Pathaune ra paune farak staff chhana",
+                        "Pick different sender and receiver")); return@setPositiveButton
+                }
+                roomMsgs.add(RoomMsg(System.currentTimeMillis(), room.id, from.id,
+                    from.name, "✉️ → ${to.name}: $msg", room.round, "Sent", now()))
+                createMeetTasks(room, "meetStaffStaff", 4, listOf(to),
+                    tr("${from.name} → ${to.name}: $msg", "${from.name} → ${to.name}: $msg"),
+                    { e -> meetPrepared(e, room, msg, from.name) })
+            }
+            .setNegativeButton(t("cancel"), null).show()
+    }
+    // Stage 5 — sabai staff Manager lai report
+    private fun meetReportDialog(room: ChatRoom) {
+        val members = roomMembers(room)
+        val (group, radios) = pickRadio(members, "Manager")
+        val input = msgInput(tr("Report magne msg lekha…", "Write the report request…"),
+            tr("Timro kaam ko report/result deu: ke garyau, result ke bhayo, baki ke chha. Yo report Manager lai jancha.",
+                "Give your work report/result: what you did, the result, what remains. This report goes to the Manager."))
+        AlertDialog.Builder(this)
+            .setTitle(tr("Stage 5 — Manager lai report", "Stage 5 — Reports to Manager"))
+            .setView(dialogBox(
+                tv(tr("Manager chhana (report paune):", "Pick the Manager (receives reports):"),
+                    15f, Color.rgb(40, 36, 40), bold = true), group, input))
+            .setPositiveButton(tr("Report card tayar gara", "Prepare report cards")) { _, _ ->
+                val manager = radios.firstOrNull { it.second.isChecked }?.first
+                val msg = input.text.toString().trim()
+                if (manager == null || msg.isEmpty()) { toast(t("writeFirst")); return@setPositiveButton }
+                val staff = members.filter { it.id != manager.id }
+                roomMsgs.add(RoomMsg(System.currentTimeMillis(), room.id, -1,
+                    tr("Boss", "Boss"),
+                    tr("📋 Sabai le Manager ${manager.name} lai report gara.",
+                        "📋 Everyone report to Manager ${manager.name}."),
+                    room.round, "Sent", now()))
+                createMeetTasks(room, "meetReport", 5, staff,
+                    tr("Manager ${manager.name} lai report", "Report to Manager ${manager.name}"),
+                    { e -> meetPrepared(e, room, msg, tr("Boss", "Boss")) },
+                    managerId = manager.id)
+            }
+            .setNegativeButton(t("cancel"), null).show()
+    }
+    // Stage 6 — Boss result + approve
+    private fun meetResultAction(room: ChatRoom) {
+        val finalDone = tasks.any { it.roomId == room.id && it.round == room.round &&
+            it.stage == "meetFinal" && it.status == "Done" }
+        val finalPending = tasks.any { it.roomId == room.id && it.round == room.round &&
+            it.stage == "meetFinal" && it.status != "Done" }
+        when {
+            finalDone -> {
+                setMeetingStage(room, 6); show("room", push = false)
+                toast(tr("Mathi \"Boss approve = Done\" thicha",
+                    "Tap \"Boss approve = Done\" above"))
+            }
+            finalPending -> toast(tr("Manager ko final result card tala chha — Slot khola + copy, jawaf hala",
+                "Manager's final result card is below — Open slot + copy, add the reply"))
+            else -> {
+                // Report stage nagari sidhai result: Manager final card banaune
+                val members = roomMembers(room)
+                val manager = members.firstOrNull { it.level == "Manager" } ?: members.first()
+                val thread = roomMsgs.filter { it.roomId == room.id && it.round == room.round }
+                    .joinToString("\n") { "${it.senderName}: ${it.text}" }
+                val msg = tr("Sabai report padhera Boss ko lagi final result deu: summary, kasle ke garyo, result, baki kaam.\n\nThread:\n$thread",
+                    "Read all reports and give the Boss the final result: summary, who did what, result, remaining work.\n\nThread:\n$thread")
+                createMeetTasks(room, "meetFinal", 6, listOf(manager),
+                    tr("Manager final result Boss lai", "Manager final result to Boss"),
+                    { e -> meetPrepared(e, room, msg, tr("Boss", "Boss")) },
+                    managerId = manager.id)
+            }
+        }
+    }
+    /** Report sakiyepachi Manager final result card afai tayar. */
+    private fun handleMeetStage(t: TaskItem) {
+        val room = rooms.firstOrNull { it.id == t.roomId } ?: return
+        when (t.stage) {
+            "meetReport" -> {
+                val reps = tasks.filter { it.roomId == room.id &&
+                    it.stage == "meetReport" && it.round == room.round }
+                if (reps.isNotEmpty() && reps.all { it.status == "Done" }) {
+                    val manager = employees.firstOrNull { it.id == t.bossManagerId }
+                        ?: roomMembers(room).firstOrNull { it.level == "Manager" } ?: return
+                    val all = reps.joinToString("\n") { r ->
+                        val e = employees.firstOrNull { it.id == r.employeeId }
+                        "${e?.name}: ${r.result}" }
+                    roomMsgs.add(RoomMsg(System.currentTimeMillis(), room.id, -2, "GoMuse",
+                        tr("Sabai report Manager ${manager.name} lai pugyo — final result card tayar bhayo (Stage 6).",
+                            "All reports reached Manager ${manager.name} — final result card ready (Stage 6)."),
+                        room.round, "", now()))
+                    val msg = tr("Staff haru ko report:\n$all\n\nSabai padhera Boss ko lagi final result deu: summary, kasle ke garyo, result, baki kaam/next step.",
+                        "Staff reports:\n$all\n\nRead everything and give the Boss the final result: summary, who did what, result, remaining work/next step.")
+                    tasks.add(TaskItem(System.currentTimeMillis() + 70, manager.id,
+                        tr("Manager final result Boss lai", "Manager final result to Boss"),
+                        "Prepared", "", meetPrepared(manager, room, msg, tr("Boss", "Boss")),
+                        room.id, room.round, stage = "meetFinal",
+                        bossManagerId = manager.id))
+                    setMeetingStage(room, 6); save()
+                }
+            }
+            "meetFinal" -> {
+                roomMsgs.add(RoomMsg(System.currentTimeMillis(), room.id, -2, "GoMuse",
+                    tr("Manager final result aayo — Boss approve gare Done (Stage 7 sakiyo). Mathi \"Boss approve = Done\" thicha.",
+                        "Manager final result received — Boss approval marks Done (Stage 7). Tap \"Boss approve = Done\" above."),
+                    room.round, "", now()))
+                save()
+            }
+        }
+    }
+
     // ---------- BOSS -> MANAGER -> STAFF workflow ----------
     private fun bossWorkDialog(room: ChatRoom) {
         val members = roomMembers(room)
@@ -2210,6 +2643,7 @@ class MainActivity : Activity() {
                 }
                 save()
                 if (t.stage.startsWith("boss")) handleBossStage(t, report)
+                if (t.stage.startsWith("meet")) handleMeetStage(t)
                 toast(tr("${e.name} ko jawaf group thread ma gayo", "${e.name}'s reply added to the group thread"))
                 if (t.roomId > 0) { selectedRoomId = t.roomId; show("room", push = false) }
                 else show("relay", push = false)

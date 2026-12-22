@@ -1,4 +1,4 @@
-# GoMuse v0.4.3 — Pixel Office Animation Rules (multi-login slots, in-app updater)
+# GoMuse v0.4.4 — Nav Bar Fix + Pixel Office Animation Rules (multi-login slots, in-app updater)
 
 One workspace. Multiple AI assistants. Collaborative work.
 
@@ -66,6 +66,25 @@ into Muse Talk. Task status: Prepared → Sent → Report received → Done;
 the final report is compiled in the group chat. Muse employees never get
 fake/simulated replies; only Agent Talk model replies are simulated (and
 labelled) until API keys connect.
+
+## What works in v0.4.4
+- **v0.4.4 bottom nav fix:** floating rounded pill + background band
+  removed. Nav is a full-width bar anchored to the bottom screen edge
+  (no margins, top corners lightly rounded + top border), centre
+  Monitor coral button raised above the bar without covering content,
+  scroll content runs full-screen behind the transparent raised area
+  (visible behind nav) with bottom padding = nav height so the last
+  card scrolls fully clear. All main screens, 3 themes.
+- **v0.4.4 office workflow (OFFICE_WORKFLOW_PLAN.md):** guided 7-stage
+  meeting in the group thread with stage bar (current highlighted,
+  stage-only primary button + Next): 1 Boss broadcast to every staff
+  individually, 2 staff group msg to all others, 3 Manager assigns
+  per-staff work, 4 work + staff-to-staff direct msg, 5 all staff
+  report to Manager (auto-creates Manager final result card),
+  6 Boss result + approve = Done, 7 meeting complete / new round.
+  Manual mode default (message exactly as written). Pixel animation
+  follows stage: broadcast/group/report = meeting room, assigned work
+  = desk typing, final = Manager/Boss.
 
 ## What works in v0.4.3
 - **v0.4.3 Pixel Office animation state machine:** WORK = fixed desk,
