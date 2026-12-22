@@ -28,12 +28,12 @@ object UpdateChecker {
                 setRequestProperty("Accept", "application/vnd.github+json")
             }
             val code = conn.responseCode
-            if (code == 404) return null to "No release published yet (repo/release baki chha)"
-            if (code != 200) return null to "GitHub check failed (HTTP $code)"
+            if (code == 404) return null to tr("Ahile release publish bhako chhaina", "No release published yet")
+            if (code != 200) return null to tr("GitHub check bhayena (HTTP $code)", "GitHub check failed (HTTP $code)")
             val body = conn.inputStream.bufferedReader().use { it.readText() }
             val json = JSONObject(body)
             val tag = json.optString("tag_name").trim().removePrefix("v").removePrefix("V")
-            if (tag.isBlank()) return null to "Release tag bujhina"
+            if (tag.isBlank()) return null to tr("Release tag bujhina", "Could not read release tag")
             if (compareSemver(tag, currentVersion) <= 0) return null to null
             val assets = json.optJSONArray("assets")
             var apk: JSONObject? = null
@@ -41,14 +41,14 @@ object UpdateChecker {
                 val a = assets.getJSONObject(i)
                 if (a.optString("name").lowercase().endsWith(".apk")) { apk = a; break }
             }
-            if (apk == null) return null to "Release v$tag ma APK asset chhaina"
+            if (apk == null) return null to tr("Release v$tag ma APK asset chhaina", "Release v$tag has no APK asset")
             val url = apk.optString("browser_download_url")
-            if (!isTrustedDownloadUrl(url)) return null to "Download URL trusted chhaina"
+            if (!isTrustedDownloadUrl(url)) return null to tr("Download URL trusted chhaina", "Download URL is not trusted")
             UpdateInfo(tag, cleanNotes(json.optString("body")), url,
                 apk.optString("name", "GoMuse-v$tag.apk"),
                 apk.optLong("size", -1L)) to null
         } catch (e: Exception) {
-            null to "Update check bhayena — internet check gara (${e.javaClass.simpleName})"
+            null to tr("Update check bhayena — internet check gara (${e.javaClass.simpleName})", "Update check failed — check internet (${e.javaClass.simpleName})")
         } finally {
             conn?.disconnect()
         }
@@ -105,7 +105,7 @@ object UpdateChecker {
                 setRequestProperty("User-Agent", "GoMuse-Android")
             }
             if (conn.responseCode != 200)
-                return "Download failed (HTTP ${conn.responseCode}) — feri try gara"
+                return tr("Download bhayena (HTTP ${conn.responseCode}) — feri try gara", "Download failed (HTTP ${conn.responseCode}) — try again")
             val total = if (info.assetSize > 0) info.assetSize else conn.contentLengthLong
             var done = 0L; var lastPct = -2
             conn.inputStream.use { input ->
@@ -122,13 +122,13 @@ object UpdateChecker {
             }
             when {
                 done <= 0L || !dest.exists() || dest.length() <= 0L ->
-                    "Download khali bhayo — feri try gara"
+                    tr("Download khali bhayo — feri try gara", "Download was empty — try again")
                 info.assetSize > 0 && dest.length() != info.assetSize ->
-                    "Download incomplete bhayo (${dest.length()}/${info.assetSize} bytes) — feri try gara"
+                    tr("Download adha bhayo (${dest.length()}/${info.assetSize} bytes) — feri try gara", "Download incomplete (${dest.length()}/${info.assetSize} bytes) — try again")
                 else -> null
             }
         } catch (e: Exception) {
-            "Download bhayena — internet check garera feri try gara (${e.javaClass.simpleName})"
+            tr("Download bhayena — internet check garera feri try gara (${e.javaClass.simpleName})", "Download failed — check internet and try again (${e.javaClass.simpleName})")
         } finally {
             conn?.disconnect()
         }

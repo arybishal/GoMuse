@@ -2,7 +2,10 @@
 <resources>
     <style name="AppTheme" parent="@android:style/Theme.Material.NoActionBar">
         <item name="android:windowBackground">#3E1230</item>
-        <item name="android:statusBarColor">#7A342C</item>
-        <item name="android:navigationBarColor">#3E1230</item>
+        <!-- Full screen (v0.3.3): bars hidden by FullScreen.kt, transparent
+             so transient swipe bars blend, content into the cutout area. -->
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item>
     </style>
 </resources>

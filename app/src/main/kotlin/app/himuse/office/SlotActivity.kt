@@ -49,6 +49,19 @@ abstract class SlotActivity : Activity() {
 
     private val pink = Color.rgb(236, 95, 168)
     private val coral = Color.rgb(244, 114, 140)
+    // Theme from MainActivity intent: 0 Gadha, 1 Halka, 2 Minimal Seto.
+    private var themeMode = 0
+    private val minimal get() = themeMode == 2
+    private fun fg() = when (themeMode) {
+        0 -> Color.rgb(255, 244, 238); 2 -> Color.rgb(17, 17, 17)
+        else -> Color.rgb(38, 48, 52) }
+    private fun sub() = when (themeMode) {
+        0 -> Color.rgb(238, 200, 198); 2 -> Color.rgb(90, 90, 90)
+        else -> Color.rgb(92, 116, 112) }
+    private fun chipBg() = when (themeMode) {
+        0 -> Color.argb(230, 110, 52, 72); 2 -> Color.rgb(240, 240, 240)
+        else -> Color.WHITE }
+    private fun primary() = if (minimal) Color.rgb(17, 17, 17) else coral
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
     private fun rounded(color: Int, radius: Int): GradientDrawable {
         val g = GradientDrawable(); g.shape = GradientDrawable.RECTANGLE
@@ -63,19 +76,31 @@ abstract class SlotActivity : Activity() {
         // MUST run before any WebView is created in this process.
         try { WebView.setDataDirectorySuffix("slot$slotIndex") } catch (_: Exception) {}
         super.onCreate(b)
+        applyGoMuseFullScreen()   // complete screen, bars hidden (swipe = brief show)
         installCrashHandler()
         empId = intent.getLongExtra("empId", -1)
         empName = intent.getStringExtra("empName") ?: "Muse account"
         empRole = intent.getStringExtra("empRole") ?: ""
         loginState = intent.getStringExtra("loginState") ?: "opened"
+        themeMode = intent.getIntExtra("themeMode", 0)
+        Lang.mode = intent.getIntExtra("langMode", 0)   // Bhasha: 0 Roman Nepali (default), 1 English
         if (loginState == "not") loginState = "opened"
         buildUi()
         if (intent.getBooleanExtra("clearAndFinish", false)) {
-            clearSession { writeStatus("not"); toast("$empName ko session safa bhayo"); finish() }
+            clearSession { writeStatus("not"); toast(tr("$empName ko session safa bhayo", "$empName's session cleared")); finish() }
             return
         }
         writeStatus(loginState)
         web.loadUrl(MUSE_URL)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        applyGoMuseFullScreen()
+    }
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) applyGoMuseFullScreen()   // re-hide after dialog/keyboard/browser return
     }
 
     private fun installCrashHandler() {
@@ -97,11 +122,21 @@ abstract class SlotActivity : Activity() {
         // Now: fixed-height slim header + fixed bottom action bar, WebView
         // frame takes ALL remaining space via weight, insets applied.
         val root = LinearLayout(this); root.orientation = LinearLayout.VERTICAL
-        root.background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-            intArrayOf(Color.rgb(122, 52, 44), Color.rgb(62, 18, 48)))
+        root.background = when (themeMode) {
+            2 -> rounded(Color.WHITE, 0)   // Minimal Seto: solid white, no gradient
+            1 -> GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(Color.rgb(196, 232, 222), Color.rgb(214, 240, 232)))
+            else -> GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(Color.rgb(122, 52, 44), Color.rgb(62, 18, 48))) }
+        // Full screen (v0.3.3): pad only for display cutout (notch) +
+        // keyboard (IME), never for the hidden system bars, so the slim
+        // header and bottom action bar are never cut, the login form
+        // resizes above the keyboard, and layout does not jump when the
+        // transient bars appear on edge swipe.
         root.setOnApplyWindowInsetsListener { v, insets ->
-            val bars = insets.getInsets(WindowInsets.Type.systemBars())
-            v.setPadding(0, bars.top, 0, bars.bottom)
+            val cut = insets.getInsets(WindowInsets.Type.displayCutout())
+            val ime = insets.getInsets(WindowInsets.Type.ime())
+            v.setPadding(cut.left, cut.top, cut.right, maxOf(cut.bottom, ime.bottom))
             insets
         }
 
@@ -109,17 +144,17 @@ abstract class SlotActivity : Activity() {
         val header = LinearLayout(this); header.orientation = LinearLayout.HORIZONTAL
         header.gravity = Gravity.CENTER_VERTICAL
         header.setPadding(dp(10), 0, dp(10), 0)
-        header.addView(chip("‹ Pachhadi") { finish() })
+        header.addView(chip(t("back")) { finish() })
         val titleCol = LinearLayout(this); titleCol.orientation = LinearLayout.VERTICAL
         titleCol.setPadding(dp(10), 0, dp(6), 0)
         titleCol.addView(tv("$empName · Slot $slotIndex", 16f,
-            Color.rgb(255, 244, 238), bold = true).apply {
+            fg(), bold = true).apply {
             maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END })
         titleCol.addView(tv(empRole.ifBlank { "Muse account" }, 11f,
-            Color.rgb(238, 200, 198)).apply {
+            sub()).apply {
             maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END })
         header.addView(titleCol, LinearLayout.LayoutParams(0, -2, 1f))
-        header.addView(chip("⟳ Feri") { errorBox.visibility = View.GONE; web.reload() })
+        header.addView(chip(t("reload")) { errorBox.visibility = View.GONE; web.reload() })
         root.addView(header, LinearLayout.LayoutParams(-1, dp(56)))
 
         progress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal)
@@ -137,13 +172,16 @@ abstract class SlotActivity : Activity() {
         errorBox.background = rounded(Color.rgb(255, 250, 246), 24)
         errorBox.setPadding(dp(22), dp(20), dp(22), dp(20))
         errorBox.visibility = View.GONE
-        errorBox.addView(tv("Muse page khulena", 19f, Color.rgb(60, 44, 52), bold = true)
+        errorBox.addView(tv(tr("Muse page khulena", "Muse page did not load"), 19f, Color.rgb(60, 44, 52), bold = true)
             .apply { gravity = Gravity.CENTER })
-        errorBox.addView(tv("Internet check gara, feri try gara. Login yaha block bhayo bhane " +
-            "browser ma kholera login gara — tara tyo session yo slot ma save hudaina, " +
-            "tesaile pahila yahi feri try gara.", 14f, Color.rgb(100, 84, 92)).apply {
+        errorBox.addView(tv(tr("Internet check gara, feri try gara. Login yaha block bhayo bhane " +
+                "browser ma kholera login gara — tara tyo session yo slot ma save hudaina, " +
+                "tesaile pahila yahi feri try gara.",
+                "Check your internet and try again. If login is blocked here, open it in the " +
+                "browser — but that session will not save in this slot, so try here first."),
+            14f, Color.rgb(100, 84, 92)).apply {
             gravity = Gravity.CENTER; setPadding(0, dp(8), 0, dp(14)) })
-        errorBox.addView(chip("Feri try gara", coral) {
+        errorBox.addView(chip(t("retry"), primary()) {
             errorBox.visibility = View.GONE; web.loadUrl(MUSE_URL) })
         val eLp = FrameLayout.LayoutParams(-1, -2, Gravity.CENTER)
         eLp.setMargins(dp(24), 0, dp(24), 0)
@@ -151,7 +189,7 @@ abstract class SlotActivity : Activity() {
         root.addView(frame, LinearLayout.LayoutParams(-1, 0, 1f))
 
         // One-line status, tiny, above the bottom bar.
-        statusTv = tv(statusLine(), 11.5f, Color.rgb(255, 220, 230), bold = true)
+        statusTv = tv(statusLine(), 11.5f, if (themeMode == 0) Color.rgb(255, 220, 230) else sub(), bold = true)
         statusTv.gravity = Gravity.CENTER; statusTv.maxLines = 1
         statusTv.ellipsize = android.text.TextUtils.TruncateAt.END
         statusTv.setPadding(dp(10), dp(4), dp(10), 0)
@@ -161,30 +199,36 @@ abstract class SlotActivity : Activity() {
         val actions = LinearLayout(this); actions.orientation = LinearLayout.HORIZONTAL
         actions.gravity = Gravity.CENTER_VERTICAL
         actions.setPadding(dp(10), dp(4), dp(10), dp(8))
-        val loginBtn = chip("✓ Login bhayo", coral) {
+        val loginBtn = chip(t("loginBhayo"), primary()) {
             loginState = "logged"; writeStatus("logged"); statusTv.text = statusLine()
-            toast("$empName login bhayo bhanera mark bhayo")
+            toast(tr("$empName login bhayo bhanera mark bhayo", "$empName marked as logged in"))
         }
         actions.addView(loginBtn, LinearLayout.LayoutParams(0, -2, 1f))
         actions.addView(View(this), LinearLayout.LayoutParams(dp(8), 1))
-        actions.addView(chip("Browser") { openInBrowser() })
+        actions.addView(chip(t("browser")) { openInBrowser() })
         actions.addView(View(this), LinearLayout.LayoutParams(dp(8), 1))
-        actions.addView(chip("Logout") { confirmClear() })
+        actions.addView(chip(t("logout")) { confirmClear() })
         root.addView(actions, LinearLayout.LayoutParams(-1, dp(58)))
         setContentView(root)
         root.requestApplyInsets()
     }
 
     private fun statusLine(): String = when (loginState) {
-        "logged" -> "● Login bhaisakeko chha — session yo slot mai save chha"
-        "not" -> "● Login bhako chhaina — mathi ko page ma login gara"
-        else -> "● Login gara, sakepachi tala 'Login bhayo' thicha"
+        "logged" -> tr("● Login bhaisakeko chha — session yo slot mai save chha",
+            "● Logged in — session saved in this slot")
+        "not" -> tr("● Login bhako chhaina — mathi ko page ma login gara",
+            "● Not logged in — log in on the page above")
+        else -> tr("● Login gara, sakepachi tala 'Login bhayo' thicha",
+            "● Log in, then tap 'Logged in' below")
     }
 
-    private fun chip(label: String, bg: Int = Color.argb(230, 110, 52, 72),
+    private fun chip(label: String, bg: Int? = null,
                      onClick: () -> Unit): TextView {
-        val t = tv(label, 14f, Color.WHITE, bold = true)
-        t.gravity = Gravity.CENTER; t.maxLines = 1; t.background = rounded(bg, 24)
+        val bgColor = bg ?: chipBg()
+        // White text only on dark/primary chips; black on light chips.
+        val t = tv(label, 14f,
+            if (bg != null || themeMode == 0) Color.WHITE else fg(), bold = true)
+        t.gravity = Gravity.CENTER; t.maxLines = 1; t.background = rounded(bgColor, 24)
         t.setPadding(dp(14), dp(9), dp(14), dp(9)); t.isClickable = true
         t.setOnClickListener { onClick() }; return t
     }
@@ -253,7 +297,7 @@ abstract class SlotActivity : Activity() {
                 popup = pop
                 val dialog = AlertDialog.Builder(this@SlotActivity)
                     .setView(pop)
-                    .setNegativeButton("Banda gara") { _, _ -> pop.destroy(); popup = null }
+                    .setNegativeButton(t("close")) { _, _ -> pop.destroy(); popup = null }
                     .create()
                 dialog.setOnDismissListener { try { pop.destroy() } catch (_: Exception) {}; popup = null }
                 dialog.show()
@@ -293,17 +337,19 @@ abstract class SlotActivity : Activity() {
 
     private fun confirmClear() {
         AlertDialog.Builder(this)
-            .setTitle("Logout garne ho — $empName?")
-            .setMessage("Yo slot (Slot $slotIndex) ko matra login session clear hunchha. " +
-                "Aru Muse account haru lai kehi hudaina. Feri login garnu parchha.")
-            .setPositiveButton("Session safa gara") { _, _ ->
+            .setTitle(tr("Logout garne ho — $empName?", "Log out — $empName?"))
+            .setMessage(tr("Yo slot (Slot $slotIndex) ko matra login session clear hunchha. " +
+                    "Aru Muse account haru lai kehi hudaina. Feri login garnu parchha.",
+                "Only this slot (Slot $slotIndex) login session will be cleared. " +
+                    "Other Muse accounts are untouched. You will need to log in again."))
+            .setPositiveButton(tr("Session safa gara", "Clear session")) { _, _ ->
                 clearSession {
                     loginState = "not"; writeStatus("not"); statusTv.text = statusLine()
-                    toast("Session safa bhayo — feri login gara")
+                    toast(tr("Session safa bhayo — feri login gara", "Session cleared — log in again"))
                     web.loadUrl(MUSE_URL)
                 }
             }
-            .setNegativeButton("Radda gara", null).show()
+            .setNegativeButton(t("cancel"), null).show()
     }
 
     private fun clearSession(done: () -> Unit) {
@@ -321,7 +367,7 @@ abstract class SlotActivity : Activity() {
         try {
             startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(MUSE_URL)))
             toast("Browser session yo slot ma save hudaina hai")
-        } catch (_: Exception) { toast("Browser khulena") }
+        } catch (_: Exception) { toast(tr("Browser khulena", "Browser did not open")) }
     }
 
     /** Report status to main process: atomic write (tmp + rename), main is

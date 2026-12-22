@@ -1,4 +1,4 @@
-# GoMuse v0.3.2 — Multi-Login Muse Account Slots (no demo data, in-app updater)
+# GoMuse v0.3.3 — Full Screen, 3 Themes, GoMuse Office (multi-login slots, in-app updater)
 
 One workspace. Multiple AI assistants. Collaborative work.
 
@@ -16,7 +16,7 @@ logged-in slots, sessions, tasks and theme are preserved.
 ## How to add a Muse account
 
 1. Tap the big **＋ Add Muse Account** button on Home (also in empty states
-   and Pixel Office).
+   and GoMuse Office).
 2. Fill in the employee **name** and **role/responsibility** (skill and
    colour optional), then tap **"Add + Login gara"**.
 3. The Muse login page (https://muse.ai) opens inside that slot —
@@ -67,7 +67,37 @@ the final report is compiled in the group chat. Muse employees never get
 fake/simulated replies; only Agent Talk model replies are simulated (and
 labelled) until API keys connect.
 
-## What works in v0.3.2
+## What works in v0.3.3
+
+- **v0.3.3 full screen (Bishal: "complete screen occupy garos"):** every
+  screen — Home, Office, Monitor, Sessions, Settings, Muse Talk, Agent
+  Talk and every slot login — hides the status bar and navigation bar
+  and occupies the complete display edge-to-edge
+  (`BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE` on API 30+, legacy
+  `IMMERSIVE_STICKY` on API 28-29, in `FullScreen.kt`). Swipe from an
+  edge shows the bars briefly, then they auto-hide; re-applied on
+  resume/window-focus so dialogs, keyboard, installer and system
+  settings returns re-hide them. Layout pads only for display cutout
+  (notch, `shortEdges`) + keyboard (IME), never for the hidden bars,
+  so headers/bottom nav/action bars/composers are never cut and do
+  not jump when transient bars appear.
+- **v0.3.3 three themes:** Settings picker + home heart toggle cycles
+  **Gadha** (dark plum reference), **Halka** (light mint reference),
+  **Minimal Seto** (white background, black font, light grey cards,
+  solid flat colours, no gradients, black primary buttons). Persisted
+  (`themeMode`), applied on all screens including slot login
+  header/bottom bar (passed via intent), Muse Talk, Agent Talk,
+  Monitor and the update card.
+- **v0.3.3 GoMuse Office (Pixel Office removed):** no pixel art
+  anywhere (`PixelOfficeView.kt` deleted). Default office name is
+  **GoMuse Office**, editable in Settings ("Office ko name" + Save,
+  max 30 chars, empty falls back to GoMuse Office, persisted; launcher
+  name stays GoMuse). Home card shows office name + staff count +
+  "Office khola"; Office tab is a clean staff overview list (avatar
+  initial, name, role, slot, ● Logged in / ○ Login baki, latest
+  task/status; tap opens the slot; empty state with Add button).
+  Muse Talk header shows the office name as the room name.
+
 
 - **v0.3.2 slot login screen fix (from Bishal's screenshot):** the slot
   WebView was squeezed into the bottom half by an inflated wrap-content
@@ -85,8 +115,8 @@ labelled) until API keys connect.
   horizontally instead of truncating.
 
 - **Home / Accounts (dark plum + light mint, persisted):** exact reference
-  design, Broadcast / Muse Talk / Agent Talk / Features, orange Pixel
-  Office card with logged-in count, Muse / Social / Agent AI tabs,
+  design, Broadcast / Muse Talk / Agent Talk / Features, GoMuse Office card
+  (office name + staff count), Muse / Social / Agent AI tabs,
   employee cards showing Logged in / Not logged in + slot. Empty
   states with a prominent ＋ Add Muse Account button everywhere needed.
   Tapping a real employee opens their Muse session; `···` opens detail.
@@ -95,7 +125,7 @@ labelled) until API keys connect.
   Edit/remove from employee detail; remove offers clear-session.
 - **No demo data:** no seeded staff, no sample chat messages, Monitor
   starts at real zeros (0 accounts, 0/0, 0 warm, 0 opens, empty chart),
-  Pixel Office/Sessions/Broadcast/Muse Talk show empty states. Upgrade
+  GoMuse Office/Sessions/Broadcast/Muse Talk show empty states. Upgrade
   migration purges old example staff + their tasks; a converted/logged-in
   slot is kept. First real account after the purge gets Slot 1.
 - **Muse Talk relay:** instruction → per-employee prepared tasks → relay
@@ -103,8 +133,8 @@ labelled) until API keys connect.
   the group chat → final report. Starts empty.
 - **Broadcast:** same relay queue for all selected slots.
 - **Assign Task:** prepared relay task for that employee's slot.
-- **Pixel Office:** workers = slots, speech bubble = latest task/report,
-  tap worker → status/report → open session or detail.
+- **GoMuse Office:** clean staff overview list (avatar initial, name,
+  role, slot, login status, latest task/status); tap staff → open slot.
 - **Monitor:** real counts — linked accounts (logged-in / real slots),
   warm tabs (slots opened this session), total slot opens, real 7-day
   opens chart, All Slots Progress with login state, reports and tasks.
@@ -147,13 +177,13 @@ Pure native Kotlin Views/Canvas, zero dependencies, zero native libraries
 — same APK runs on x86_64 LDPlayer (Android 9) and arm64 phones.
 Package `app.himuse.office` (internal name kept from the original HiMuse
 build so updates install over it and preserve login slots/data — users
-only ever see **GoMuse**), versionName 0.3.2, versionCode 5,
-minSdk 28, targetSdk 35. Installs over v0.3.1 (same signing key), keeping
+only ever see **GoMuse**), versionName 0.3.3, versionCode 6,
+minSdk 28, targetSdk 35. Installs over v0.3.2 (same signing key), keeping
 real employees/tasks/theme/login sessions; old example/demo data is purged
 automatically on first launch.
 
 ```sh
-python3 build.py   # smoke APK first, then ~/workspace/GoMuse-v0.3.2.apk
+python3 build.py   # smoke APK first, then ~/workspace/GoMuse-v0.3.3.apk
 ```
 
 Manual pipeline (no Gradle): aapt2 → kotlinc → javac (R.java) → d8 →
@@ -164,7 +194,7 @@ passwords pass via environment variables only and are never printed.
 **Back up `keys/` — losing it blocks same-key updates.**
 
 Source: `app/src/main/kotlin/app/himuse/office/` (`MainActivity.kt`,
-`SlotActivity.kt`, `PixelOfficeView.kt`). Plan: `PLAN.md`. Master prompt:
+`SlotActivity.kt`, `FullScreen.kt`, `UpdateChecker.kt`, `ApkProvider.kt`). Plan: `PLAN.md`. Master prompt:
 `PROMPT.md`. Approved mockups: `mockups/himuse-reference-mockups.png`.
 
 ## Known limits
@@ -184,6 +214,6 @@ Source: `app/src/main/kotlin/app/himuse/office/` (`MainActivity.kt`,
 
 - v0.3: Agent Talk with real provider APIs (bring-your-own-key, encrypted
   on device).
-- Later: richer Pixel Office life, polling/skills/statistics depth.
+- Later: polling/skills/statistics depth.
 - Before any public release: name/branding/artwork rights check (the
   reference design appears to be an existing app).

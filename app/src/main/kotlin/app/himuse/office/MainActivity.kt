@@ -41,7 +41,13 @@ data class Msg(val sender: String, val text: String, val time: String, val color
 
 class MainActivity : Activity() {
     private val handler = Handler(Looper.getMainLooper())
-    private var dark = true
+    // Theme: 0 = Gadha (dark plum reference), 1 = Halka (light mint
+    // reference), 2 = Minimal Seto (white bg, black font, flat, no gradient).
+    private var themeMode = 0
+    private var langMode = 0   // 0 Roman Nepali (default), 1 English
+    private var officeName = "GoMuse Office"   // editable in Settings, default GoMuse Office
+    private val dark get() = themeMode == 0
+    private val minimal get() = themeMode == 2
     private var screen = "accounts"
     private var accountTab = "Muse"
     private var selectedId = -1L
@@ -68,17 +74,33 @@ class MainActivity : Activity() {
     private val pink = Color.rgb(236, 95, 168)
     private val coral = Color.rgb(244, 114, 140)
     private val orange = Color.rgb(238, 150, 70)
-    private fun fg() = if (dark) Color.rgb(255, 244, 238) else Color.rgb(38, 48, 52)
-    private fun sub() = if (dark) Color.rgb(238, 200, 198) else Color.rgb(92, 116, 112)
-    private fun card() = if (dark) Color.argb(225, 92, 42, 66) else Color.WHITE
-    private fun card2() = if (dark) Color.argb(225, 112, 54, 80) else Color.rgb(255, 255, 255)
-    private fun pill() = if (dark) Color.argb(230, 110, 52, 72) else Color.WHITE
-    private fun accent() = if (dark) pink else Color.rgb(20, 150, 130)
+    private fun fg() = when (themeMode) {
+        0 -> Color.rgb(255, 244, 238); 2 -> Color.rgb(17, 17, 17)
+        else -> Color.rgb(38, 48, 52) }
+    private fun sub() = when (themeMode) {
+        0 -> Color.rgb(238, 200, 198); 2 -> Color.rgb(90, 90, 90)
+        else -> Color.rgb(92, 116, 112) }
+    private fun card() = when (themeMode) {
+        0 -> Color.argb(225, 92, 42, 66); 2 -> Color.rgb(245, 245, 245)
+        else -> Color.WHITE }
+    private fun card2() = when (themeMode) {
+        0 -> Color.argb(225, 112, 54, 80); 2 -> Color.rgb(238, 238, 238)
+        else -> Color.rgb(255, 255, 255) }
+    private fun pill() = when (themeMode) {
+        0 -> Color.argb(230, 110, 52, 72); 2 -> Color.rgb(240, 240, 240)
+        else -> Color.WHITE }
+    private fun accent() = when (themeMode) {
+        0 -> pink; 2 -> Color.rgb(17, 17, 17); else -> Color.rgb(20, 150, 130) }
+    // Primary button: coral in reference themes, black (white text) in Minimal Seto.
+    private fun primary() = if (minimal) Color.rgb(17, 17, 17) else coral
+    private fun themeName() = when (themeMode) {
+        0 -> "Gadha theme"; 2 -> "Minimal Seto theme"; else -> "Halka theme" }
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
     private fun now() = SimpleDateFormat("HH.mm", Locale.US).format(Date())
 
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
+        applyGoMuseFullScreen()   // complete screen, bars hidden (swipe = brief show)
         installCrashHandler()
         load()
         show("accounts")
@@ -86,8 +108,13 @@ class MainActivity : Activity() {
         checkForUpdate(manual = false)   // every app open, silent on failure
     }
     override fun onDestroy() { alive = false; handler.removeCallbacksAndMessages(null); super.onDestroy() }
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) applyGoMuseFullScreen()   // re-hide after dialog/keyboard/installer
+    }
     override fun onResume() {
         super.onResume()
+        applyGoMuseFullScreen()
         if (applySlotStatusFiles()) { save(); show(screen) }
         if (awaitingInstallPermission) {
             awaitingInstallPermission = false
@@ -95,7 +122,8 @@ class MainActivity : Activity() {
             if (f != null && f.exists()) {
                 if (Build.VERSION.SDK_INT < 26 || packageManager.canRequestPackageInstalls())
                     launchInstall(f)
-                else toast("Install permission chahinchha — Settings bata GoMuse lai allow gara, ani Settings → App Update bata feri try gara")
+                else toast(tr("Install permission chahinchha — Settings bata GoMuse lai allow gara, ani Settings → App Update bata feri try gara",
+                        "Install permission needed — allow GoMuse in Settings, then try again from Settings → App Update"))
             }
         }
     }
@@ -117,7 +145,7 @@ class MainActivity : Activity() {
             val txt = try { f.readText().take(1500) } catch (_: Exception) { "" }
             f.delete()
             if (txt.isNotBlank()) AlertDialog.Builder(this)
-                .setTitle("GoMuse crashed last time")
+                .setTitle(tr("GoMuse pachhillo choti crash bhayo", "GoMuse crashed last time"))
                 .setMessage(txt).setPositiveButton("OK", null).show()
         }
     }
@@ -125,7 +153,10 @@ class MainActivity : Activity() {
     // ---------- persistence ----------
     private fun prefs() = getSharedPreferences("himuse", Context.MODE_PRIVATE)
     private fun load() {
-        dark = prefs().getBoolean("dark", true)
+        themeMode = prefs().getInt("themeMode", if (prefs().getBoolean("dark", true)) 0 else 1)
+        langMode = prefs().getInt("langMode", 0); Lang.mode = langMode
+        officeName = prefs().getString("officeName", "GoMuse Office")?.trim()
+            ?.take(30)?.ifBlank { "GoMuse Office" } ?: "GoMuse Office"
         totalOpens = prefs().getInt("totalOpens", 0)
         try {
             val od = JSONObject(prefs().getString("opensByDay", "{}"))
@@ -177,17 +208,27 @@ class MainActivity : Activity() {
         tasks.forEach { t -> ta.put(JSONObject().put("id", t.id).put("emp", t.employeeId)
             .put("title", t.title).put("status", t.status).put("result", t.result).put("prepared", t.preparedText)) }
         val od = JSONObject(); opensByDay.forEach { (k, v) -> od.put(k, v) }
-        prefs().edit().putBoolean("dark", dark).putString("employees", ea.toString())
+        prefs().edit().putBoolean("dark", dark).putInt("themeMode", themeMode).putInt("langMode", langMode).putString("officeName", officeName).putString("employees", ea.toString())
             .putString("tasks", ta.toString()).putInt("totalOpens", totalOpens)
             .putString("opensByDay", od.toString()).apply()
     }
     // ---------- Muse account slots (core concept) ----------
     private fun loginLabel(e: Employee): String = when (e.loginState) {
-        "logged" -> "● Logged in · Slot ${e.slotIndex}" +
-            if (e.lastOpened.isNotBlank()) " · opened ${e.lastOpened}" else ""
-        "opened" -> "● Login page opened · Slot ${e.slotIndex} — login confirm baki"
-        else -> "● Not logged in · Slot ${e.slotIndex} — tap garera login gara"
+        "logged" -> tr("● Logged in · Slot ${e.slotIndex}", "● Logged in · Slot ${e.slotIndex}") +
+            if (e.lastOpened.isNotBlank()) tr(" · khuleko ${e.lastOpened}", " · opened ${e.lastOpened}") else ""
+        "opened" -> tr("● Login page khuleko · Slot ${e.slotIndex} — login confirm baki",
+            "● Login page opened · Slot ${e.slotIndex} — login not confirmed yet")
+        else -> tr("● Login bhako chhaina · Slot ${e.slotIndex} — thichera login gara",
+            "● Not logged in · Slot ${e.slotIndex} — tap to log in")
     }
+    private fun statusLabel(status: String): String = when (status) {
+        "Ready" -> tr("Tayar", "Ready"); "Working" -> tr("Kaam gardai", "Working")
+        "Done" -> tr("Sakiyo", "Done"); "Prepared" -> tr("Tayar bhayo", "Prepared")
+        "Sent" -> tr("Pathaiyo", "Sent"); "Task prepared" -> tr("Task tayar", "Task prepared")
+        else -> status
+    }
+    private fun reportLabel(report: String): String =
+        if (report == "No report yet") tr("Ahile samma report chhaina", "No report yet") else report
     private fun freeSlot(): Int {
         val used = employees.map { it.slotIndex }.toSet()
         return (1..10).firstOrNull { it !in used } ?: 0
@@ -201,7 +242,7 @@ class MainActivity : Activity() {
     }
     /** Open this employee's own Muse session (isolated process/profile). */
     private fun openSlot(e: Employee, clearAndFinish: Boolean = false) {
-        if (e.slotIndex !in 1..10) { toast("${e.name} ko login slot chhaina — Add Muse Account bata naya slot banaune"); return }
+        if (e.slotIndex !in 1..10) { toast(tr("${e.name} ko login slot chhaina — Muse Account thapera naya slot banaune", "${e.name} has no login slot — add a Muse account to create one")); return }
         warmSlots.add(e.slotIndex)
         e.lastOpened = now(); e.lastActive = now()
         if (e.loginState == "not") e.loginState = "opened"
@@ -212,7 +253,7 @@ class MainActivity : Activity() {
         val i = Intent(this, slotClass(e.slotIndex))
         i.putExtra("empId", e.id); i.putExtra("empName", e.name)
         i.putExtra("empRole", e.role); i.putExtra("loginState", e.loginState)
-        i.putExtra("clearAndFinish", clearAndFinish)
+        i.putExtra("clearAndFinish", clearAndFinish); i.putExtra("themeMode", themeMode); i.putExtra("langMode", langMode)
         startActivity(i)
     }
     /** Slot processes report login status via atomic files; main process is
@@ -231,16 +272,21 @@ class MainActivity : Activity() {
         }
         return changed
     }
-    private fun preparedTaskText(e: Employee, instruction: String): String =
+    private fun preparedTaskText(e: Employee, instruction: String): String = tr(
         "Hi ${e.name}, timi GoMuse office ko ${e.role} hau.\n" +
-        "Timro responsibility: ${e.skill}\n\n" +
-        "Task: $instruction\n\n" +
-        "Afno responsibility ko part matra gara. Sakepachi report yesto format ma deu:\n" +
-        "REPORT — ${e.name} (${e.role}): <ke garyau, result ke bhayo, next step ke chha>"
+            "Timro responsibility: ${e.skill}\n\n" +
+            "Task: $instruction\n\n" +
+            "Afno responsibility ko part matra gara. Sakepachi report yesto format ma deu:\n" +
+            "REPORT — ${e.name} (${e.role}): <ke garyau, result ke bhayo, next step ke chha>",
+        "Hi ${e.name}, you are the ${e.role} in the GoMuse office.\n" +
+            "Your responsibility: ${e.skill}\n\n" +
+            "Task: $instruction\n\n" +
+            "Do only your responsibility part. When done, report in this format:\n" +
+            "REPORT — ${e.name} (${e.role}): <what you did, the result, next step>")
     private fun copyText(label: String, text: String) {
         val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
         cm.setPrimaryClip(ClipData.newPlainText(label, text))
-        toast("Copy bhayo — slot kholera paste gara")
+        toast(tr("Copy bhayo — slot kholera paste gara", "Copied — open the slot and paste"))
     }
     // ---------- ui helpers ----------
     private fun bgGrad(top: Int, bottom: Int): GradientDrawable =
@@ -301,8 +347,19 @@ class MainActivity : Activity() {
     }
     private fun screenRoot(main: Boolean): Pair<FrameLayout, LinearLayout> {
         val root = FrameLayout(this)
-        root.background = if (dark) bgGrad(Color.rgb(122, 52, 44), Color.rgb(62, 18, 48))
-                          else bgGrad(Color.rgb(196, 232, 222), Color.rgb(214, 240, 232))
+        root.background = when (themeMode) {
+            0 -> bgGrad(Color.rgb(122, 52, 44), Color.rgb(62, 18, 48))
+            2 -> rounded(Color.WHITE, 0)   // Minimal Seto: solid white, no gradient
+            else -> bgGrad(Color.rgb(196, 232, 222), Color.rgb(214, 240, 232)) }
+        // Full screen: pad only for display cutout (notch) + keyboard (IME),
+        // never for the hidden system bars, so headers/bottom nav/composers
+        // are never cut and layout does not jump when transient bars show.
+        root.setOnApplyWindowInsetsListener { v, insets ->
+            val cut = insets.getInsets(android.view.WindowInsets.Type.displayCutout())
+            val ime = insets.getInsets(android.view.WindowInsets.Type.ime())
+            v.setPadding(cut.left, cut.top, cut.right, maxOf(cut.bottom, ime.bottom))
+            insets
+        }
         val scroll = ScrollView(this); scroll.isFillViewport = true
         scroll.clipToPadding = false
         val content = LinearLayout(this); content.orientation = LinearLayout.VERTICAL
@@ -320,10 +377,12 @@ class MainActivity : Activity() {
         // bar, fully below the raised centre button (never covered by it).
         bar.gravity = Gravity.BOTTOM
         bar.setPadding(0, dp(6), 0, dp(10))
-        bar.background = rounded(if (dark) Color.argb(240, 52, 24, 42) else Color.WHITE, 40,
-            if (dark) Color.argb(70, 255, 255, 255) else Color.argb(30, 0, 0, 0))
-        val items = listOf("Accounts" to "accounts", "Office" to "office", "Monitor" to "monitor",
-            "Sessions" to "sessions", "Settings" to "settings")
+        bar.background = rounded(when (themeMode) {
+                0 -> Color.argb(240, 52, 24, 42); 2 -> Color.rgb(245, 245, 245)
+                else -> Color.WHITE }, 40,
+            if (dark) Color.argb(70, 255, 255, 255) else Color.argb(45, 0, 0, 0))
+        val items = listOf(t("accounts") to "accounts", t("office") to "office",
+            t("monitor") to "monitor", t("sessions") to "sessions", t("settings") to "settings")
         val icons = listOf("◉", "⌂", "", "▦", "⚙")
         items.forEachIndexed { i, (label, scr) ->
             val cell = LinearLayout(this); cell.orientation = LinearLayout.VERTICAL
@@ -334,14 +393,14 @@ class MainActivity : Activity() {
             val active = screen == scr
             cell.addView(tv(label, 12.5f, if (active) fg() else sub(), bold = active).apply {
                 gravity = Gravity.CENTER; isSingleLine = true })
-            val dot = View(this); dot.background = circleBg(if (active) pink else Color.TRANSPARENT)
+            val dot = View(this); dot.background = circleBg(if (active) accent() else Color.TRANSPARENT)
             dot.layoutParams = lp(6, 6, 0, 3); cell.addView(dot)
             bar.addView(cell, weightLp(1f))
         }
         val barLp = FrameLayout.LayoutParams(-1, dp(80), Gravity.BOTTOM)
         barLp.setMargins(dp(14), 0, dp(14), dp(12)); wrap.addView(bar, barLp)
         val centre = tv("∿", 30f, Color.WHITE, bold = true); centre.gravity = Gravity.CENTER
-        centre.background = circleBg(coral, Color.WHITE); centre.isClickable = true
+        centre.background = circleBg(primary(), Color.WHITE); centre.isClickable = true
         centre.setOnClickListener { show("monitor") }
         // 64dp raised button: overlaps the bar top only, its bottom edge
         // stays above the Monitor label baseline row.
@@ -385,25 +444,28 @@ class MainActivity : Activity() {
         val top = row(iconCircle("☰", pill(), fg()) { show("settings") },
             View(this).apply { layoutParams = weightLp(1f) },
             iconCircle(if (dark) "♡" else "♥", pill(), fg()) {
-                dark = !dark; save(); show("accounts")
-                toast(if (dark) "Dark theme" else "Light mint theme")
+                themeMode = (themeMode + 1) % 3; save(); show("accounts")
+                toast(themeName())
             })
         c.addView(top)
-        val titleRow = row(col(tv("GoMuse", 46f, fg(), serif = true), accentLine(),
-            tv("YOUR VIRTUAL AI OFFICE", 12.5f, sub(), bold = true)).apply { layoutParams = weightLp(1f) },
+        val titleRow = row(col(tv(officeName, 46f, fg(), serif = true).apply {
+                maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END },
+            accentLine(),
+            tv(t("subtitle"), 12.5f, sub(), bold = true)).apply { layoutParams = weightLp(1f) },
             logoView(58))
         titleRow.layoutParams = lp(-1, -2, 0, 10)
         c.addView(titleRow)
         // quick actions 2x2
-        val actions = listOf("➤" to "Broadcast" to "broadcast", "▭" to "Muse Talk" to "museTalk",
-            "◉" to "Agent Talk" to "agentTalk", "✦" to "Features" to "features")
+        val actions = listOf("➤" to t("broadcast") to "broadcast", "▭" to "Muse Talk" to "museTalk",
+            "◉" to "Agent Talk" to "agentTalk", "✦" to t("features") to "features")
         for (r in 0..1) {
             val rowL = LinearLayout(this); rowL.orientation = LinearLayout.HORIZONTAL
             rowL.layoutParams = lp(-1, -2, 0, 12)
             for (colI in 0..1) {
                 val (iconLabel, scr) = actions[r * 2 + colI]
-                val chip = row(iconCircle(iconLabel.first, if (dark) Color.argb(90, 236, 95, 168)
-                        else Color.rgb(210, 240, 232), fg(), 40) { show(scr) },
+                val chip = row(iconCircle(iconLabel.first, when (themeMode) {
+                        0 -> Color.argb(90, 236, 95, 168); 2 -> Color.rgb(232, 232, 232)
+                        else -> Color.rgb(210, 240, 232) }, fg(), 40) { show(scr) },
                     tv(iconLabel.second, 16f, fg(), bold = true).apply { layoutParams = lp(-2, -2, 10) })
                 chip.background = rounded(pill(), 35); chip.setPadding(dp(10), dp(8), dp(10), dp(8))
                 chip.isClickable = true; chip.setOnClickListener { show(scr) }
@@ -412,17 +474,22 @@ class MainActivity : Activity() {
             }
             c.addView(rowL)
         }
-        // Pixel Office card
+        // GoMuse Office card (office name + staff count)
         val officeCard = LinearLayout(this); officeCard.orientation = LinearLayout.HORIZONTAL
         officeCard.gravity = Gravity.CENTER_VERTICAL
-        officeCard.background = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,
-            intArrayOf(Color.rgb(244, 176, 92), Color.rgb(222, 128, 54))).apply { cornerRadius = dp(28).toFloat() }
+        officeCard.background = if (minimal) rounded(Color.rgb(245, 245, 245), 28)
+            else GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,
+                intArrayOf(Color.rgb(244, 176, 92), Color.rgb(222, 128, 54)))
+                .apply { cornerRadius = dp(28).toFloat() }
         officeCard.setPadding(dp(20), dp(18), dp(20), dp(18))
         officeCard.layoutParams = lp(-1, -2, 0, 18)
-        val ocText = col(tv("Pixel Office", 30f, Color.rgb(255, 250, 240), serif = true),
-            tv(if (employees.isEmpty()) "0 AI staff · Add your first Muse account" else "${employees.count { it.loginState == "logged" }} logged-in · ${employees.size} AI staff ready to work", 14f, Color.rgb(255, 238, 214)),
-            tv("Open Office", 13.5f, Color.rgb(150, 82, 30), bold = true).apply {
-                background = rounded(Color.rgb(255, 244, 226), 20)
+        val ocText = col(tv(officeName, 30f, if (minimal) fg() else Color.rgb(255, 250, 240), serif = true)
+                .apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END },
+            tv(if (employees.isEmpty()) tr("0 AI staff · Pahilo Muse account thapa", "0 AI staff · Add your first Muse account")
+                else tr("${employees.count { it.loginState == "logged" }} logged-in · ${employees.size} AI staff kaam garna tayar",
+                    "${employees.count { it.loginState == "logged" }} logged-in · ${employees.size} AI staff ready to work"), 14f, if (minimal) sub() else Color.rgb(255, 238, 214)),
+            tv(t("officeOpen"), 13.5f, if (minimal) Color.WHITE else Color.rgb(150, 82, 30), bold = true).apply {
+                background = rounded(if (minimal) Color.rgb(17, 17, 17) else Color.rgb(255, 244, 226), 20)
                 setPadding(dp(14), dp(6), dp(14), dp(6)); layoutParams = lp(-2, -2, 0, 10)
             })
         ocText.layoutParams = weightLp(1f)
@@ -431,12 +498,14 @@ class MainActivity : Activity() {
         c.addView(officeCard)
         // Unmissable primary action: add a real Muse account slot.
         c.addView(addAccountButton(16))
-        c.addView(tv("Tap ＋ Add Muse Account → name/role halne → Muse login page khulchha → " +
-            "afno account login garne → tyo account timro AI employee banchha.",
+        c.addView(tv(tr("＋ Muse Account thapa thicha → name/role halne → Muse login page khulchha → " +
+                "afno account login garne → tyo account timro AI employee banchha.",
+                "Tap ＋ Add Muse Account → enter name/role → Muse login page opens → " +
+                "log in with your account → that account becomes your AI employee."),
             12.5f, sub()).apply { layoutParams = lp(-1, -2, 4, 8) })
         // Muse Accounts
-        val accHead = row(tv("Muse Accounts", 27f, fg(), serif = true).apply { layoutParams = weightLp(1f) },
-            tv("${employees.size} cards", 12.5f, fg()).apply {
+        val accHead = row(tv(tr("Muse Account haru", "Muse Accounts"), 27f, fg(), serif = true).apply { layoutParams = weightLp(1f) },
+            tv("${employees.size} ${t("cards")}", 12.5f, fg()).apply {
                 background = rounded(card(), 16); setPadding(dp(12), dp(5), dp(12), dp(5)) })
         accHead.layoutParams = lp(-1, -2, 0, 22); c.addView(accHead)
         val tabs = LinearLayout(this); tabs.orientation = LinearLayout.HORIZONTAL
@@ -452,29 +521,34 @@ class MainActivity : Activity() {
             cell.isClickable = true; cell.setOnClickListener { accountTab = tab; show("accounts") }
             tabs.addView(cell, weightLp(1f))
         }
-        tabs.addView(iconCircle("⌕", pill(), fg(), 44) { toast("Search employees — coming later") })
+        tabs.addView(iconCircle("⌕", pill(), fg(), 44) { toast(t("searchSoon")) })
         c.addView(tabs)
         when (accountTab) {
             "Muse" -> {
                 if (employees.isEmpty()) {
-                    c.addView(infoCard("No Muse accounts yet",
-                        "Tap ＋ Add Muse Account above, give the employee a name and role, " +
-                        "then log in with your real Muse account. Each account gets its own " +
-                        "separate login session slot (max 10)."))
+                    c.addView(infoCard(tr("Ahile Muse account chhaina", "No Muse accounts yet"),
+                        tr("Mathi ＋ Muse Account thapa thicha, employee ko name ra role deu, " +
+                            "ani afno real Muse account login gara. Harek account ko afnai " +
+                            "separate login session slot hunchha (max 10).",
+                            "Tap ＋ Add Muse Account above, give the employee a name and role, " +
+                            "then log in with your real Muse account. Each account gets its own " +
+                            "separate login session slot (max 10).")))
                 }
                 employees.forEach { e -> c.addView(employeeCard(e)) }
                 if (employees.isNotEmpty()) c.addView(addAccountButton(16))
-                c.addView(tv("Harek slot = euta real Muse account, afnai separate login session. Max 10 account slots.",
+                c.addView(tv(tr("Harek slot = euta real Muse account, afnai separate login session. Max 10 account slot.",
+                "Each slot = one real Muse account with its own separate login session. Max 10 account slots."),
                     12.5f, sub()).apply { layoutParams = lp(-1, -2, 4, 10) })
             }
-            "Social" -> c.addView(infoCard("Social accounts",
-                "Connect social accounts as employees in a later version. Muse account slots and Agent AI work now."))
+            "Social" -> c.addView(infoCard(tr("Social account haru", "Social accounts"),
+                tr("Social account employee ko rup ma pachhi ko version ma jodinchha. Ahile Muse account slot ra Agent AI chhalchha.",
+                    "Connect social accounts as employees in a later version. Muse account slots and Agent AI work now.")))
             else -> {
                 listOf("Muse" to pink, "Gemini" to Color.rgb(90, 160, 230),
                     "ChatGPT" to Color.rgb(80, 190, 140), "Claude" to orange).forEach { (name, colr) ->
                     val cardL = row(avatar(name, colr, 52),
                         col(tv(name, 18f, fg(), bold = true),
-                            tv("Agent Talk member · simulated, API keys next", 13f, sub())).apply {
+                            tv(tr("Agent Talk member · simulated, API key pachhi", "Agent Talk member · simulated, API keys next"), 13f, sub())).apply {
                             layoutParams = lp(-2, -2, 14) })
                     cardL.background = rounded(card(), 24); cardL.setPadding(dp(16), dp(12), dp(16), dp(12))
                     cardL.layoutParams = lp(-1, -2, 0, 12); cardL.isClickable = true
@@ -489,7 +563,7 @@ class MainActivity : Activity() {
         val cardL = row(avatar(e.name, e.color, 56),
             col(tv(e.name, 19f, fg(), bold = true),
                 tv(loginLabel(e), 13f, if (e.loginState == "logged") accent() else sub(), bold = true),
-                tv("${e.role} · Last active ${e.lastActive}", 13f, sub()))
+                tv(tr("${e.role} · Pachhillo active ${e.lastActive}", "${e.role} · Last active ${e.lastActive}"), 13f, sub()))
                 .apply { layoutParams = lp(-2, -2, 14).apply { weight = 1f; width = 0 } },
             iconCircle("···", pill(), fg(), 44) { selectedId = e.id; show("employee") })
         cardL.background = rounded(card(), 26); cardL.setPadding(dp(16), dp(13), dp(16), dp(13))
@@ -505,10 +579,10 @@ class MainActivity : Activity() {
     }
 
     /** Big unmissable Add Muse Account button, reused on Home, empty
-     *  states, Pixel Office, Broadcast and Monitor. */
+     *  states, GoMuse Office, Broadcast and Monitor. */
     private fun addAccountButton(topMargin: Int = 16): TextView {
-        val add = tv("＋  Add Muse Account", 17.5f, Color.WHITE, bold = true)
-        add.gravity = Gravity.CENTER; add.background = rounded(coral, 28)
+        val add = tv(t("addAccount"), 17.5f, Color.WHITE, bold = true)
+        add.gravity = Gravity.CENTER; add.background = rounded(primary(), 28)
         add.setPadding(dp(16), dp(16), dp(16), dp(16))
         add.layoutParams = lp(-1, -2, 0, topMargin)
         add.isClickable = true
@@ -516,45 +590,50 @@ class MainActivity : Activity() {
         return add
     }
 
-    // ---------- PIXEL OFFICE ----------
+    // ---------- GOMUSE OFFICE (staff overview, no pixel art) ----------
     private fun officeScreen() {
         val (root, c) = screenRoot(true)
-        c.addView(headerRow("Pixel Office", "YOUR VIRTUAL AI OFFICE — TAP A WORKER TO OPEN"))
-        val view = PixelOfficeView(this)
-        val latest = tasks.lastOrNull { it.status == "Done" }
-        view.bubbleText = latest?.let { "${empName(it.employeeId)}: ${it.result}" }
-            ?: employees.firstOrNull { it.report != "No report yet" }?.let { "${it.name}: ${it.report}" }
-            ?: if (employees.isEmpty()) "No staff yet — add account" else "Discussion: No report"
-        view.workers = employees.map { OfficeWorker(it.name, it.color, it.status) }
-        view.onTap = { w ->
-            val e = employees.firstOrNull { it.name == w.name }
-            if (e != null) AlertDialog.Builder(this).setTitle("${e.name} — ${e.role}")
-                .setMessage("${loginLabel(e)}\nStatus: ${e.status}\nLast active: ${e.lastActive}\n\nLatest report:\n${e.report}")
-                .setPositiveButton("Open Muse session") { _, _ -> openSlot(e) }
-                .setNeutralButton("Detail") { _, _ -> selectedId = e.id; show("employee") }
-                .setNegativeButton("Close", null).show()
-        }
-        view.layoutParams = lp(-1, 400, 0, 18)
-        c.addView(view)
+        c.addView(headerRow(officeName, tr("STAFF HARU — THICHERA SLOT KHOLA", "STAFF — TAP TO OPEN SLOT")))
+        val logged = employees.count { it.loginState == "logged" }
+        c.addView(infoCard(t("officeSummary"),
+            tr("${employees.size} staff · $logged logged-in · ${employees.size - logged} login baki. " +
+                "Harek staff afnai separate Muse login slot ma chha.",
+                "${employees.size} staff · $logged logged in · ${employees.size - logged} login pending. " +
+                "Each staff member has their own separate Muse login slot.")))
         if (employees.isEmpty()) {
-            c.addView(infoCard("Office khali chha",
-                "Kunai Muse account add bhako chhaina. Pahilo account add gara — login garepachi " +
-                "tyo employee yaha pixel worker bhayera aauchha."))
+            c.addView(infoCard(t("emptyOffice"),
+                tr("Kunai Muse account add bhako chhaina. Pahilo account add gara — " +
+                    "login garepachi tyo employee yaha staff list ma aauchha.",
+                    "No Muse account added yet. Add your first account — after login, " +
+                    "that employee appears here in the staff list.")))
             c.addView(addAccountButton(14))
+        } else {
+            employees.forEach { e ->
+                val latestTask = tasks.lastOrNull { it.employeeId == e.id }
+                val statusText = when {
+                    latestTask != null -> "Task: ${latestTask.title} · ${statusLabel(latestTask.status)}"
+                    e.report.isNotBlank() && e.report != "No report yet" -> "Report: ${e.report}"
+                    else -> tr("Status: ${statusLabel(e.status)}", "Status: ${statusLabel(e.status)}")
+                }
+                val cardL = row(avatar(e.name, e.color, 56),
+                    col(tv(e.name, 19f, fg(), bold = true).apply {
+                            maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END },
+                        tv("${e.role} · Slot ${e.slotIndex}", 13.5f, sub()).apply {
+                            maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END },
+                        tv(if (e.loginState == "logged") t("loggedIn") else t("loginBaki"),
+                            13f, if (e.loginState == "logged") accent() else sub(), bold = true),
+                        tv(statusText, 13f, sub()).apply {
+                            maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END })
+                        .apply { layoutParams = lp(-2, -2, 14).apply { weight = 1f; width = 0 } },
+                    iconCircle("···", pill(), fg(), 44) { selectedId = e.id; show("employee") })
+                cardL.background = rounded(card(), 26)
+                cardL.setPadding(dp(16), dp(13), dp(16), dp(13))
+                cardL.layoutParams = lp(-1, -2, 0, 12); cardL.isClickable = true
+                cardL.setOnClickListener { openSlot(e) }
+                c.addView(cardL)
+            }
+            c.addView(addAccountButton(16))
         }
-        c.addView(tv("A pixel-art office floor plan: pixel sprite workers type in the work area, " +
-            "then walk the hallway to the meeting room, kitchen, lounge, or boss office. Their speech " +
-            "bubbles show the task/status from each slot's latest report — not real-time monitoring. " +
-            "Staff count follows your Muse slots (${employees.size} now). Tap a worker to open them.",
-            14.5f, if (dark) Color.rgb(246, 224, 220) else fg()).apply { layoutParams = lp(-1, -2, 0, 18) })
-        c.addView(tv("Office window weather: Bright morning", 14.5f, fg(), bold = true)
-            .apply { layoutParams = lp(-1, -2, 0, 14) })
-        val btn = tv("✦  Office: meetings, photo, sound, seasonal", 15f, fg(), bold = true)
-        btn.gravity = Gravity.CENTER; btn.background = rounded(card(), 30)
-        btn.setPadding(dp(14), dp(16), dp(14), dp(16)); btn.layoutParams = lp(-1, -2, 0, 14)
-        btn.isClickable = true
-        btn.setOnClickListener { toast("Office events come in v0.4 — workers already move and report here.") }
-        c.addView(btn)
         setContentView(root)
     }
     private fun empName(id: Long) = employees.firstOrNull { it.id == id }?.name ?: "Employee"
@@ -562,20 +641,22 @@ class MainActivity : Activity() {
     // ---------- MONITOR ----------
     private fun monitorScreen() {
         val (root, c) = screenRoot(true)
-        c.addView(headerRow("Monitor", "ACCOUNTS LINKED ON THIS DEVICE"))
+        c.addView(headerRow(t("monitor"), tr("YO DEVICE MA JODIYEKA ACCOUNT", "ACCOUNTS LINKED ON THIS DEVICE")))
         val summary = LinearLayout(this); summary.orientation = LinearLayout.VERTICAL
         summary.background = rounded(card(), 28); summary.setPadding(dp(18), dp(16), dp(18), dp(16))
         summary.layoutParams = lp(-1, -2, 0, 18)
-        summary.addView(row(tv("Session Summary", 19f, fg(), bold = true).apply { layoutParams = weightLp(1f) },
-            tv("$totalOpens slot opens total", 12f, Color.rgb(255, 205, 228)).apply {
-                background = rounded(Color.argb(80, 236, 95, 168), 16)
+        summary.addView(row(tv(t("sessionSummary"), 19f, fg(), bold = true).apply { layoutParams = weightLp(1f) },
+            tv(tr("$totalOpens slot khuleko jamma", "$totalOpens slot opens total"), 12f,
+                if (minimal) fg() else Color.rgb(255, 205, 228)).apply {
+                background = rounded(if (minimal) Color.rgb(238, 238, 238)
+                    else Color.argb(80, 236, 95, 168), 16)
                 setPadding(dp(10), dp(4), dp(10), dp(4)) }))
         val done = tasks.count { it.status == "Done" }
         val realSlots = employees
         val linked = realSlots.count { it.loginState == "logged" }
-        val stats = listOf("Profiles" to "${employees.size} Accounts",
-            "Session data" to "$linked/${realSlots.size} linked",
-            "Warm Tabs" to "${warmSlots.size} Warm", "Total Opens" to "${totalOpens}×")
+        val stats = listOf(t("profiles") to tr("${employees.size} Account", "${employees.size} Accounts"),
+            t("sessionData") to tr("$linked/${realSlots.size} jodiyeko", "$linked/${realSlots.size} linked"),
+            t("warmTabs") to "${warmSlots.size} Warm", t("totalOpens") to "${totalOpens}×")
         for (r in 0..1) {
             val rowL = LinearLayout(this); rowL.orientation = LinearLayout.HORIZONTAL
             rowL.layoutParams = lp(-1, -2, 0, 12)
@@ -593,7 +674,7 @@ class MainActivity : Activity() {
         val chart = LinearLayout(this); chart.orientation = LinearLayout.VERTICAL
         chart.background = rounded(card(), 28); chart.setPadding(dp(18), dp(16), dp(18), dp(16))
         chart.layoutParams = lp(-1, -2, 0, 16)
-        chart.addView(tv("7-Day Session Activity", 19f, fg(), bold = true))
+        chart.addView(tv(t("activity7"), 19f, fg(), bold = true))
         val bars = LinearLayout(this); bars.orientation = LinearLayout.HORIZONTAL
         bars.gravity = Gravity.BOTTOM; bars.layoutParams = lp(-1, 150, 0, 12)
         val cal = java.util.Calendar.getInstance()
@@ -621,24 +702,26 @@ class MainActivity : Activity() {
         val prog = LinearLayout(this); prog.orientation = LinearLayout.VERTICAL
         prog.background = rounded(card(), 28); prog.setPadding(dp(18), dp(16), dp(18), dp(16))
         prog.layoutParams = lp(-1, -2, 0, 16)
-        prog.addView(tv("REPORT MONITOR — PROGRESS", 12f, sub(), bold = true))
-        prog.addView(tv("All Slots Progress", 21f, fg(), bold = true).apply { layoutParams = lp(-1, -2, 0, 4) })
-        prog.addView(tv("Harek slot ko report yaha aauchha. $linked of ${realSlots.size} Muse accounts " +
-            "logged in chhan. Tasks done: $done of ${tasks.size}.", 13.5f, sub())
+        prog.addView(tv(tr("REPORT MONITOR — PROGRESS", "REPORT MONITOR — PROGRESS"), 12f, sub(), bold = true))
+        prog.addView(tv(t("allSlots"), 21f, fg(), bold = true).apply { layoutParams = lp(-1, -2, 0, 4) })
+        prog.addView(tv(tr("Harek slot ko report yaha aauchha. ${realSlots.size} madhye $linked Muse account " +
+                "logged in chhan. Sakiyeko task: ${tasks.size} madhye $done.",
+                "Reports from every slot appear here. $linked of ${realSlots.size} Muse accounts " +
+                "are logged in. Tasks done: $done of ${tasks.size}."), 13.5f, sub())
             .apply { layoutParams = lp(-1, -2, 0, 6) })
         if (employees.isEmpty()) {
-            prog.addView(tv("No Muse accounts yet — 0 linked, 0 warm, 0 opens. Pahilo account add gara.",
+            prog.addView(tv(tr("Ahile Muse account chhaina — 0 jodiyeko, 0 warm, 0 khuleko. Pahilo account add gara.", "No Muse accounts yet — 0 linked, 0 warm, 0 opens. Add your first account."),
                 14f, fg()).apply { layoutParams = lp(-1, -2, 0, 10) })
             prog.addView(addAccountButton(12))
         }
         employees.forEach { e ->
             val eTasks = tasks.filter { it.employeeId == e.id }
             val line = row(avatar(e.name, e.color, 42),
-                col(tv("${e.name} · ${e.status}", 15.5f, fg(), bold = true),
+                col(tv("${e.name} · ${statusLabel(e.status)}", 15.5f, fg(), bold = true),
                     tv(loginLabel(e), 12.5f, sub()),
-                    tv(e.report, 13f, sub()),
-                    tv(if (eTasks.isEmpty()) "No tasks assigned" else
-                        eTasks.joinToString("\n") { "• ${it.title} — ${it.status}" }, 13f, sub()))
+                    tv(reportLabel(e.report), 13f, sub()),
+                    tv(if (eTasks.isEmpty()) tr("Kunai task diyeko chhaina", "No tasks assigned") else
+                        eTasks.joinToString("\n") { "• ${it.title} — ${statusLabel(it.status)}" }, 13f, sub()))
                     .apply { layoutParams = lp(-2, -2, 12).apply { weight = 1f; width = 0 } })
             line.layoutParams = lp(-1, -2, 0, 14); line.isClickable = true
             line.setOnClickListener { selectedId = e.id; show("employee") }
@@ -654,9 +737,17 @@ class MainActivity : Activity() {
                            meta: String?, emptyText: String? = null,
                            onSend: (String) -> Unit): FrameLayout {
         val root = FrameLayout(this)
-        root.background = if (yellow) bgGrad(Color.rgb(26, 24, 28), Color.rgb(18, 16, 20))
+        root.background = if (minimal) rounded(Color.WHITE, 0)
+            else if (yellow) bgGrad(Color.rgb(26, 24, 28), Color.rgb(18, 16, 20))
             else if (dark) bgGrad(Color.rgb(110, 46, 52), Color.rgb(58, 16, 50))
             else bgGrad(Color.rgb(196, 232, 222), Color.rgb(214, 240, 232))
+        // Full screen insets for chat screens too: cutout + keyboard only.
+        root.setOnApplyWindowInsetsListener { v, insets ->
+            val cut = insets.getInsets(android.view.WindowInsets.Type.displayCutout())
+            val ime = insets.getInsets(android.view.WindowInsets.Type.ime())
+            v.setPadding(cut.left, cut.top, cut.right, maxOf(cut.bottom, ime.bottom))
+            insets
+        }
         val colL = LinearLayout(this); colL.orientation = LinearLayout.VERTICAL
         colL.addView(header)
         if (tabs != null) colL.addView(tabs)
@@ -667,14 +758,14 @@ class MainActivity : Activity() {
         colL.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
         msgBox = box; msgScroll = scroll
         if (msgs.isEmpty() && emptyText != null) {
-            val empty = tv(emptyText, 15f, if (yellow) Color.rgb(220, 214, 200) else sub())
+            val empty = tv(emptyText, 15f, if (minimal) sub() else if (yellow) Color.rgb(220, 214, 200) else sub())
             empty.gravity = Gravity.CENTER; empty.tag = "emptyState"
             empty.setPadding(dp(24), dp(40), dp(24), dp(24))
             box.addView(empty)
         }
         msgs.forEach { addMsgView(it, yellow) }
         scroll.post { scroll.fullScroll(View.FOCUS_DOWN) }
-        if (meta != null) colL.addView(tv(meta, 12.5f, if (yellow) Color.GRAY else sub())
+        if (meta != null) colL.addView(tv(meta, 12.5f, if (minimal) sub() else if (yellow) Color.GRAY else sub())
             .apply { setPadding(dp(20), dp(4), dp(20), 0) })
         val composer = LinearLayout(this); composer.orientation = LinearLayout.HORIZONTAL
         composer.gravity = Gravity.CENTER_VERTICAL
@@ -682,19 +773,22 @@ class MainActivity : Activity() {
         val input = EditText(this); input.hint = hint; input.textSize = 15.5f
         input.setTextColor(if (yellow || !dark) Color.rgb(50, 44, 40) else Color.rgb(255, 240, 238))
         input.setHintTextColor(Color.rgb(150, 140, 138))
-        input.background = rounded(if (yellow || !dark) Color.rgb(255, 252, 246)
+        input.background = rounded(if (minimal) Color.rgb(245, 245, 245)
+            else if (yellow || !dark) Color.rgb(255, 252, 246)
             else Color.argb(240, 74, 32, 58), 32)
         input.setPadding(dp(20), dp(14), dp(20), dp(14))
         input.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
         composer.addView(input, weightLp(1f))
-        val send = tv(sendLabel, 16f, if (yellow) Color.rgb(30, 28, 24) else Color.WHITE, bold = true)
+        val send = tv(sendLabel, 16f, if (minimal) Color.WHITE
+            else if (yellow) Color.rgb(30, 28, 24) else Color.WHITE, bold = true)
         send.gravity = Gravity.CENTER
-        send.background = if (yellow) circleBg(Color.rgb(250, 205, 30)) else rounded(Color.rgb(244, 130, 110), 32)
+        send.background = if (minimal) rounded(Color.rgb(17, 17, 17), 32)
+            else if (yellow) circleBg(Color.rgb(250, 205, 30)) else rounded(Color.rgb(244, 130, 110), 32)
         send.layoutParams = lp(if (yellow) 58 else 84, 58, 10)
         send.isClickable = true
         send.setOnClickListener {
             val text = input.text.toString().trim()
-            if (text.isEmpty()) { toast("Write something first"); return@setOnClickListener }
+            if (text.isEmpty()) { toast(t("writeFirst")); return@setOnClickListener }
             input.setText(""); onSend(text)
         }
         composer.addView(send)
@@ -709,9 +803,9 @@ class MainActivity : Activity() {
         line.layoutParams = lp(-1, -2, 0, 12)
         if (m.own) {
             line.gravity = Gravity.END
-            val bubble = col(tv("You · Leader", 13f, Color.rgb(90, 60, 20), bold = true),
+            val bubble = col(tv(tr("Timi · Leader", "You · Leader"), 13f, Color.rgb(90, 60, 20), bold = true),
                 tv(m.text, 15f, Color.rgb(60, 44, 52)).apply { layoutParams = lp(-2, -2, 0, 3) })
-            bubble.background = rounded(Color.rgb(255, 226, 160), 22)
+            bubble.background = rounded(if (minimal) Color.rgb(238, 238, 238) else Color.rgb(255, 226, 160), 22)
             bubble.setPadding(dp(16), dp(11), dp(16), dp(11))
             bubble.layoutParams = LinearLayout.LayoutParams(dp(270), -2)
             line.addView(bubble)
@@ -721,7 +815,7 @@ class MainActivity : Activity() {
                 row(tv(m.sender, 14.5f, Color.rgb(50, 44, 40), bold = true).apply { layoutParams = weightLp(1f) },
                     tv(m.time, 12f, Color.rgb(150, 140, 128))),
                 tv(m.text, 15f, Color.rgb(80, 72, 66)).apply { layoutParams = lp(-2, -2, 0, 3) })
-            bubble.background = rounded(Color.rgb(255, 252, 246), 22)
+            bubble.background = rounded(if (minimal) Color.rgb(245, 245, 245) else Color.rgb(255, 252, 246), 22)
             bubble.setPadding(dp(16), dp(11), dp(16), dp(11))
             val p = LinearLayout.LayoutParams(0, -2, 1f); p.setMargins(dp(10), 0, dp(24), 0)
             line.addView(bubble, p)
@@ -740,43 +834,53 @@ class MainActivity : Activity() {
     private fun museTalkScreen() {
         val header = LinearLayout(this); header.orientation = LinearLayout.HORIZONTAL
         header.gravity = Gravity.CENTER_VERTICAL
-        header.background = rounded(Color.rgb(250, 205, 30), 0)
+        header.background = rounded(if (minimal) Color.WHITE else Color.rgb(250, 205, 30), 0)
         header.setPadding(dp(16), dp(16), dp(16), dp(16))
         header.addView(tv("‹", 30f, Color.rgb(30, 28, 24), bold = true).apply {
             isClickable = true; setOnClickListener { show("accounts") } })
-        header.addView(tv("  Muse Talk", 24f, Color.rgb(30, 28, 24), bold = true))
-        header.addView(tv("  v2.14.0", 13f, Color.rgb(90, 78, 30)))
+        header.addView(tv("  $officeName", 24f, Color.rgb(30, 28, 24), bold = true).apply {
+            maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END
+            layoutParams = LinearLayout.LayoutParams(0, -2, 1f) })
+        header.addView(tv("  Muse Talk", 13f, if (minimal) sub() else Color.rgb(90, 78, 30)))
         header.addView(View(this).apply { layoutParams = weightLp(1f) })
-        header.addView(iconCircle("···", Color.rgb(30, 28, 24), Color.rgb(250, 205, 30), 46) {
-            toast(if (employees.isEmpty()) "No Muse accounts yet — Add Muse Account gara"
-                else "Members: " + employees.joinToString { e ->
+        header.addView(iconCircle("···", if (minimal) Color.rgb(240, 240, 240) else Color.rgb(30, 28, 24),
+            if (minimal) Color.rgb(17, 17, 17) else Color.rgb(250, 205, 30), 46) {
+            toast(if (employees.isEmpty()) tr("Ahile Muse account chhaina — Muse Account thapa", "No Muse accounts yet — Add a Muse Account")
+                else tr("Member haru: ", "Members: ") + employees.joinToString { e ->
                     e.name + " (slot ${e.slotIndex}, ${e.loginState})" })
         })
         val tabs = LinearLayout(this); tabs.orientation = LinearLayout.HORIZONTAL
         tabs.setPadding(dp(14), dp(12), dp(14), dp(2))
         listOf("Chat", "Polling", "Approval", "Skill", "Statistik").forEachIndexed { i, t ->
-            val chip = tv(t, 14f, if (i == 0) Color.rgb(30, 28, 24) else Color.rgb(220, 214, 200), bold = i == 0)
+            val chip = tv(t, 14f, if (minimal) (if (i == 0) Color.WHITE else sub())
+                else if (i == 0) Color.rgb(30, 28, 24) else Color.rgb(220, 214, 200), bold = i == 0)
             chip.gravity = Gravity.CENTER
-            if (i == 0) chip.background = rounded(Color.rgb(250, 205, 30), 22)
+            if (i == 0) chip.background = rounded(
+                if (minimal) Color.rgb(17, 17, 17) else Color.rgb(250, 205, 30), 22)
             chip.setPadding(dp(14), dp(8), dp(14), dp(8)); chip.isClickable = true
             chip.isSingleLine = true
             chip.setOnClickListener {
-                if (i != 0) toast("$t — prototype: chat workflow is live, $t panel comes next.")
+                if (i != 0) toast(tr("$t — prototype: chat workflow chhalchha, $t panel pachhi aauchha.", "$t — prototype: chat workflow is live, $t panel comes next."))
             }
             tabs.addView(chip, lp(-2, -2, 0, 0, 6))
         }
         val meta = when {
-            employees.isEmpty() -> "No Muse accounts yet — Accounts ma ＋ Add Muse Account thicha"
-            else -> "${employees.count { it.loginState == "logged" }}/${employees.size} Muse accounts logged in · instruction le task queue banauchha"
+            employees.isEmpty() -> tr("Ahile Muse account chhaina — Accounts ma ＋ Muse Account thapa thicha",
+                "No Muse accounts yet — tap ＋ Add Muse Account in Accounts")
+            else -> tr("${employees.count { it.loginState == "logged" }}/${employees.size} Muse account logged in · instruction le task queue banauchha",
+                "${employees.count { it.loginState == "logged" }}/${employees.size} Muse accounts logged in · instructions create a task queue")
         }
         // Chips row scrolls horizontally so Statistik etc. never truncate.
         val tabsScroll = HorizontalScrollView(this)
         tabsScroll.isHorizontalScrollBarEnabled = false
         tabsScroll.addView(tabs)
-        val root = chatLayout(header, tabsScroll, museMsgs, "Tulis pesan ke Muse Talk…", "➤", true,
-            meta, emptyText = "No messages yet.\n\nPahila Accounts bata Muse account add/login gara, " +
-                "ani yaha instruction deu — harek employee ko task tayar hunchha, report yahi group ma farkanchha.") { text ->
-            pushMsg(museMsgs, Msg("You", text, now(), Color.rgb(250, 205, 30), own = true), true)
+        val root = chatLayout(header, tabsScroll, museMsgs,
+            tr("Muse Talk ma message lekha…", "Write a message to Muse Talk…"), "➤", true,
+            meta, emptyText = tr("Ahile message chhaina.\n\nPahila Accounts bata Muse account add/login gara, " +
+                    "ani yaha instruction deu — harek employee ko task tayar hunchha, report yahi group ma farkanchha.",
+                "No messages yet.\n\nFirst add/log in a Muse account from Accounts, " +
+                    "then give an instruction here — each employee gets a prepared task and reports back in this group.")) { text ->
+            pushMsg(museMsgs, Msg(tr("Timi", "You"), text, now(), Color.rgb(250, 205, 30), own = true), true)
             startRelay(text, employees.toList(), fromMuseTalk = true)
         }
         setContentView(root)
@@ -789,7 +893,7 @@ class MainActivity : Activity() {
      *  Muse account (no automation/scraping — account safety). */
     private fun startRelay(instruction: String, team: List<Employee>, fromMuseTalk: Boolean) {
         if (team.isEmpty()) {
-            toast("Pahila Accounts bata Muse account add/login gara")
+            toast(tr("Pahila Accounts bata Muse account add/login gara", "First add/log in a Muse account from Accounts"))
             if (fromMuseTalk) later(400) { show("accounts") }
             return
         }
@@ -802,8 +906,9 @@ class MainActivity : Activity() {
         }
         save()
         if (fromMuseTalk) pushMsg(museMsgs, Msg("GoMuse",
-            "Task tayar bhayo: " + team.joinToString { "${it.name} (${it.role})" } +
-            ". Relay queue ma Copy task → Open slot → paste/send gara, report farkayepachi yahi group ma aauchha.",
+            tr("Task tayar bhayo: ", "Tasks prepared: ") + team.joinToString { "${it.name} (${it.role})" } +
+            tr(". Relay queue ma Task copy gara → Slot khola → paste/send gara, report farkayepachi yahi group ma aauchha.",
+                ". In the relay queue: Copy task → Open slot → paste/send, reports come back to this group."),
             now(), Color.rgb(250, 205, 30)), true)
         relayTaskIds = created.map { it.id }
         relayTitle = instruction
@@ -812,16 +917,20 @@ class MainActivity : Activity() {
 
     private fun relayScreen() {
         val (root, c) = screenRoot(false)
-        c.addView(backHeader("Task Relay", "museTalk"))
+        c.addView(backHeader(tr("Task Relay", "Task Relay"), "museTalk"))
         c.addView(tv("Instruction: \"$relayTitle\"", 16f, fg(), bold = true)
             .apply { layoutParams = lp(-1, -2, 0, 14) })
-        c.addView(tv("Harek employee ko lagi: 1) Copy task  2) Open slot (tyo Muse account)  " +
-            "3) Paste garera afai send gara  4) Report copy garera yaha Paste report gara. " +
-            "App le afai message pathaudaina — timro account safe rakhna.",
+        c.addView(tv(tr("Harek employee ko lagi: 1) Task copy gara  2) Slot khola (tyo Muse account)  " +
+                "3) Paste garera afai send gara  4) Report copy garera yaha Report paste gara. " +
+                "App le afai message pathaudaina — timro account safe rakhna.",
+                "For each employee: 1) Copy task  2) Open slot (that Muse account)  " +
+                "3) Paste and send it yourself  4) Copy the report and Paste report here. " +
+                "The app never sends messages itself — to keep your account safe."),
             13.5f, sub()).apply { layoutParams = lp(-1, -2, 0, 8) })
         val queue = tasks.filter { it.id in relayTaskIds }
-        if (queue.isEmpty()) c.addView(infoCard("Queue khali chha",
-            "Muse Talk wa Broadcast bata instruction deu, task queue yaha banchha."))
+        if (queue.isEmpty()) c.addView(infoCard(tr("Queue khali chha", "Queue is empty"),
+            tr("Muse Talk wa Broadcast bata instruction deu, task queue yaha banchha.",
+                "Give an instruction from Muse Talk or Broadcast and the task queue appears here.")))
         queue.forEach { t ->
             val e = employees.firstOrNull { it.id == t.employeeId } ?: return@forEach
             val cardL = LinearLayout(this); cardL.orientation = LinearLayout.VERTICAL
@@ -829,7 +938,7 @@ class MainActivity : Activity() {
             cardL.layoutParams = lp(-1, -2, 0, 14)
             cardL.addView(row(avatar(e.name, e.color, 46),
                 col(tv("${e.name} — ${e.role}", 17f, fg(), bold = true),
-                    tv("Status: ${t.status} · ${loginLabel(e)}", 13f, sub()))
+                    tv("Status: ${statusLabel(t.status)} · ${loginLabel(e)}", 13f, sub()))
                     .apply { layoutParams = lp(-2, -2, 12).apply { weight = 1f; width = 0 } }))
             cardL.addView(tv(t.preparedText, 13.5f, sub()).apply { layoutParams = lp(-1, -2, 0, 10) })
             if (t.result.isNotBlank()) cardL.addView(
@@ -839,46 +948,46 @@ class MainActivity : Activity() {
             fun relayBtn(label: String, primary: Boolean = false, action: () -> Unit): TextView {
                 val b = tv(label, 14f, if (primary) Color.WHITE else fg(), bold = true)
                 b.gravity = Gravity.CENTER
-                b.background = rounded(if (primary) coral else pill(), 24)
+                b.background = rounded(if (primary) primary() else pill(), 24)
                 b.setPadding(dp(10), dp(11), dp(10), dp(11)); b.isClickable = true
                 b.setOnClickListener { action() }; return b
             }
-            btns.addView(relayBtn("Copy task", true) {
+            btns.addView(relayBtn(t("copyTask"), true) {
                 copyText("GoMuse task ${e.name}", t.preparedText)
                 if (t.status == "Prepared") { /* stays Prepared until user marks sent */ }
             }, weightLp(1f))
-            btns.addView(relayBtn("Open slot") { openSlot(e) },
+            btns.addView(relayBtn(t("openSlot")) { openSlot(e) },
                 weightLp(1f).apply { setMargins(dp(8), 0, 0, 0) })
             cardL.addView(btns)
             val btns2 = LinearLayout(this); btns2.orientation = LinearLayout.HORIZONTAL
             btns2.layoutParams = lp(-1, -2, 0, 8)
-            btns2.addView(relayBtn(if (t.status == "Prepared") "Mark sent" else "Sent ✓") {
+            btns2.addView(relayBtn(if (t.status == "Prepared") t("markSent") else tr("Pathaiyo ✓", "Sent ✓")) {
                 if (t.status == "Prepared") {
                     t.status = "Sent"; e.status = "Working"; save(); show("relay")
-                    toast("${e.name} lai task pathayeko mark bhayo")
+                    toast(tr("${e.name} lai task pathayeko mark bhayo", "Marked task as sent to ${e.name}"))
                 }
             }, weightLp(1f))
-            btns2.addView(relayBtn("Paste report", true) { pasteReportDialog(t, e) },
+            btns2.addView(relayBtn(t("pasteReport"), true) { pasteReportDialog(t, e) },
                 weightLp(1f).apply { setMargins(dp(8), 0, 0, 0) })
             cardL.addView(btns2)
             c.addView(cardL)
         }
         val doneCount = queue.count { it.status == "Done" }
         if (queue.isNotEmpty()) {
-            val compile = tv("Final report group ma pathaune ($doneCount/${queue.size} done)",
+            val compile = tv(tr("Final report group ma pathaune ($doneCount/${queue.size} sakiyo)", "Send final report to group ($doneCount/${queue.size} done)"),
                 15.5f, Color.WHITE, bold = true)
-            compile.gravity = Gravity.CENTER; compile.background = rounded(coral, 28)
+            compile.gravity = Gravity.CENTER; compile.background = rounded(primary(), 28)
             compile.setPadding(dp(16), dp(15), dp(16), dp(15))
             compile.layoutParams = lp(-1, -2, 0, 18); compile.isClickable = true
             compile.setOnClickListener {
                 val lines = queue.joinToString("\n") { t ->
                     val e = employees.firstOrNull { it.id == t.employeeId }
-                    "• ${e?.name} (${e?.role}) — ${t.status}" +
+                    "• ${e?.name} (${e?.role}) — ${statusLabel(t.status)}" +
                         if (t.result.isNotBlank()) ": ${t.result}" else ""
                 }
                 pushMsg(museMsgs, Msg("GoMuse",
                     "FINAL REPORT — \"$relayTitle\"\n$lines", now(), Color.rgb(250, 205, 30)), true)
-                toast("Final report Muse Talk ma gayo")
+                toast(tr("Final report Muse Talk ma gayo", "Final report sent to Muse Talk"))
                 show("museTalk")
             }
             c.addView(compile)
@@ -888,25 +997,25 @@ class MainActivity : Activity() {
 
     private fun pasteReportDialog(t: TaskItem, e: Employee) {
         val input = EditText(this)
-        input.hint = "${e.name} ko report yaha paste gara…"
+        input.hint = tr("${e.name} ko report yaha paste gara…", "Paste ${e.name}'s report here…")
         input.textSize = 15f; input.minLines = 4
         input.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
         val wrap = LinearLayout(this); wrap.orientation = LinearLayout.VERTICAL
         wrap.setPadding(dp(22), dp(8), dp(22), 0); wrap.addView(input)
         AlertDialog.Builder(this)
-            .setTitle("Paste report — ${e.name}")
+            .setTitle(tr("Report paste gara — ${e.name}", "Paste report — ${e.name}"))
             .setView(wrap)
-            .setPositiveButton("Save report") { _, _ ->
+            .setPositiveButton(t("saveReport")) { _, _ ->
                 val report = input.text.toString().trim()
-                if (report.isEmpty()) { toast("Report khali chha"); return@setPositiveButton }
+                if (report.isEmpty()) { toast(tr("Report khali chha", "Report is empty")); return@setPositiveButton }
                 t.result = report; t.status = "Done"
                 e.status = "Done"; e.lastActive = now(); e.report = report
                 save()
                 pushMsg(museMsgs, Msg(e.name, report, now(), Color.rgb(250, 205, 30)), true)
-                toast("${e.name} ko report Muse Talk ma gayo")
+                toast(tr("${e.name} ko report Muse Talk ma gayo", "${e.name}'s report sent to Muse Talk"))
                 show("relay")
             }
-            .setNegativeButton("Cancel", null).show()
+            .setNegativeButton(t("cancel"), null).show()
     }
 
     // ---------- AGENT TALK ----------
@@ -916,16 +1025,20 @@ class MainActivity : Activity() {
         val top = row(iconCircle("‹", pill(), fg(), 46) { show("accounts") },
             col(tv("Agent Talk", 25f, fg(), bold = true), accentLine()).apply {
                 layoutParams = lp(-2, -2, 12).apply { weight = 1f; width = 0 } },
-            tv("Guide", 14f, fg(), bold = true).apply {
+            tv(t("guide"), 14f, fg(), bold = true).apply {
                 background = rounded(card(), 20); setPadding(dp(14), dp(8), dp(14), dp(8))
                 isClickable = true; setOnClickListener {
-                    AlertDialog.Builder(this@MainActivity).setTitle("Agent Talk Guide")
-                        .setMessage("Muse, Gemini, ChatGPT and Claude sit in one room and you are the leader. " +
-                            "Write a task: Muse divides it by responsibility, each model reports its part, " +
-                            "then Muse posts the final report.\n\nReplies are simulated until API keys connect. Real API " +
-                            "connections come next — Manage shows the provider fields, nothing is connected yet.")
+                    AlertDialog.Builder(this@MainActivity).setTitle(tr("Agent Talk Guide", "Agent Talk Guide"))
+                        .setMessage(tr("Muse, Gemini, ChatGPT ra Claude eutai room ma baschhan, timi leader hau. " +
+                                "Task lekha: Muse le responsibility anusar baadchha, harek model le afno part report garchha, " +
+                                "ani Muse le final report post garchha.\n\nAPI key connect nabhai reply simulated hun. Real API " +
+                                "connection pachhi aauchha — Manage ma provider field dekhchha, ahile kehi connect bhako chhaina.",
+                            "Muse, Gemini, ChatGPT and Claude sit in one room and you are the leader. " +
+                                "Write a task: Muse divides it by responsibility, each model reports its part, " +
+                                "then Muse posts the final report.\n\nReplies are simulated until API keys connect. Real API " +
+                                "connections come next — Manage shows the provider fields, nothing is connected yet."))
                         .setPositiveButton("OK", null).show() } },
-            tv("Manage", 14f, fg(), bold = true).apply {
+            tv(t("manage"), 14f, fg(), bold = true).apply {
                 background = rounded(card(), 20); setPadding(dp(14), dp(8), dp(14), dp(8))
                 layoutParams = lp(-2, -2, 8); isClickable = true
                 setOnClickListener { manageDialog() } })
@@ -938,35 +1051,44 @@ class MainActivity : Activity() {
             val dot = View(this); dot.background = circleBg(colr); dot.layoutParams = lp(30, 30, 0, 0, -8)
             memberBar.addView(dot)
         }
-        memberBar.addView(tv("   4 · Discussion · 1 round", 15.5f, fg(), bold = true))
+        memberBar.addView(tv(tr("   4 · Chhalfal · 1 round", "   4 · Discussion · 1 round"), 15.5f, fg(), bold = true))
         header.addView(memberBar)
-        val welcome = tv("Welcome to Agent Talk. Muse, Gemini, ChatGPT, and Claude are gathered in " +
-            "this room, and you are the leader. Tap the room bar for language, members, mode, and " +
-            "rounds, enter each member's API key via Manage, then write your first task.",
+        val welcome = tv(tr("Agent Talk ma swagat chha. Muse, Gemini, ChatGPT ra Claude yo room ma " +
+                "jamma bhaka chhan, timi leader hau. Bhasha, member, mode ra round ko lagi room bar thicha, " +
+                "Manage bata harek member ko API key hala, ani pahilo task lekha.",
+                "Welcome to Agent Talk. Muse, Gemini, ChatGPT, and Claude are gathered in " +
+                "this room, and you are the leader. Tap the room bar for language, members, mode, and " +
+                "rounds, enter each member's API key via Manage, then write your first task."),
             15.5f, if (dark) Color.rgb(255, 240, 238) else fg())
         welcome.background = rounded(card(), 26); welcome.setPadding(dp(18), dp(16), dp(18), dp(16))
         welcome.layoutParams = lp(-1, -2, 18, 8, 18)
         val headWrap = col(header, welcome)
         val models = listOf(
-            Triple("Muse", pink, "leader — I divide the task and write the final report"),
-            Triple("Gemini", Color.rgb(90, 160, 230), "research — I collect sources and facts"),
-            Triple("ChatGPT", Color.rgb(80, 190, 140), "drafting — I write the first version"),
-            Triple("Claude", orange, "review — I check quality and risks"))
-        val root = chatLayout(headWrap, null, agentMsgs, "Write a task…", "Send", false,
-            "1/4 ready · =1 turn · ≈0.0k tok · est. $0.0000 · simulated, API keys next",
-            emptyText = "No messages yet — write your first task below.") { text ->
-            pushMsg(agentMsgs, Msg("You", text, now(), coral, own = true))
+            Triple("Muse", pink, tr("leader — ma task baadchhu ra final report lekhchhu", "leader — I divide the task and write the final report")),
+            Triple("Gemini", Color.rgb(90, 160, 230), tr("research — ma source ra fact jamma garchhu", "research — I collect sources and facts")),
+            Triple("ChatGPT", Color.rgb(80, 190, 140), tr("drafting — ma pahilo version lekhchhu", "drafting — I write the first version")),
+            Triple("Claude", orange, tr("review — ma quality ra risk check garchhu", "review — I check quality and risks")))
+        val root = chatLayout(headWrap, null, agentMsgs,
+            tr("Task lekha…", "Write a task…"), t("send"), false,
+            tr("1/4 tayar · =1 turn · ≈0.0k tok · anumaan $0.0000 · simulated, API key pachhi",
+                "1/4 ready · =1 turn · ≈0.0k tok · est. $0.0000 · simulated, API keys next"),
+            emptyText = tr("Ahile message chhaina — tala pahilo task lekha.", "No messages yet — write your first task below.")) { text ->
+            pushMsg(agentMsgs, Msg(tr("Timi", "You"), text, now(), coral, own = true))
             models.forEachIndexed { i, (name, colr, job) ->
                 later(800L + i * 1100) {
                     pushMsg(agentMsgs, Msg(name,
-                        "My part ($job): for \"$text\" — done in this simulated round. " +
-                        "With an API key this will be my real answer.", now(), colr))
+                        tr("Mero part ($job): \"$text\" ko lagi — yo simulated round ma sakiyo. " +
+                            "API key bhaye yo mero real jawaf hunchha.",
+                            "My part ($job): for \"$text\" — done in this simulated round. " +
+                            "With an API key this will be my real answer."), now(), colr))
                 }
             }
             later(800L + models.size * 1100 + 600) {
                 pushMsg(agentMsgs, Msg("Muse",
-                    "FINAL REPORT (simulated): \"$text\" — Gemini researched, ChatGPT drafted, " +
-                    "Claude reviewed, I combined everything. Connect API keys for real work.",
+                    tr("FINAL REPORT (simulated): \"$text\" — Gemini le research garyo, ChatGPT le draft garyo, " +
+                        "Claude le review garyo, maile sabai milayein. Real kaam ko lagi API key connect gara.",
+                        "FINAL REPORT (simulated): \"$text\" — Gemini researched, ChatGPT drafted, " +
+                        "Claude reviewed, I combined everything. Connect API keys for real work."),
                     now(), pink))
             }
         }
@@ -975,23 +1097,27 @@ class MainActivity : Activity() {
     private fun manageDialog() {
         val box = LinearLayout(this); box.orientation = LinearLayout.VERTICAL
         box.setPadding(dp(22), dp(10), dp(22), dp(4))
-        box.addView(tv("Provider API keys — coming next", 17f, Color.rgb(40, 36, 40), bold = true))
-        box.addView(tv("Not connected yet. Fields are shown for the API-key design; " +
-            "no key is saved or sent anywhere in this prototype.", 13.5f, Color.GRAY)
+        box.addView(tv(tr("Provider API key haru — pachhi aauchha", "Provider API keys — coming next"), 17f, Color.rgb(40, 36, 40), bold = true))
+        box.addView(tv(tr("Ahile connect bhako chhaina. Field haru API-key design ko lagi dekhayeko ho; " +
+                "yo prototype ma kunai key save wa pathaidaina.",
+                "Not connected yet. Fields are shown for the API-key design; " +
+                "no key is saved or sent anywhere in this prototype."), 13.5f, Color.GRAY)
             .apply { layoutParams = lp(-1, -2, 0, 6, 0, 8) })
         listOf("Muse (Meta Model API)", "Gemini", "ChatGPT (OpenAI)", "Claude (Anthropic)").forEach { name ->
             val f = EditText(this); f.hint = "$name API key"; f.isEnabled = false; f.textSize = 14f
             f.layoutParams = lp(-1, -2, 0, 8); box.addView(f)
         }
-        AlertDialog.Builder(this).setView(box).setPositiveButton("Close", null).show()
+        AlertDialog.Builder(this).setView(box).setPositiveButton(t("close"), null).show()
     }
 
     // ---------- BROADCAST ----------
     private fun broadcastScreen() {
         val (root, c) = screenRoot(false)
-        c.addView(backHeader("Broadcast", "accounts"))
-        c.addView(tv("One instruction to your selected Muse accounts. Harek ko lagi task tayar hunchha — " +
-            "copy garera tyo slot ma send gara, report farkau.",
+        c.addView(backHeader(t("broadcast"), "accounts"))
+        c.addView(tv(tr("Chhaneka Muse account haru lai euta instruction. Harek ko lagi task tayar hunchha — " +
+                "copy garera tyo slot ma send gara, report farkau.",
+                "One instruction to your selected Muse accounts. A task is prepared for each — " +
+                "copy it, send it in that slot, and bring the report back."),
             14f, sub()).apply { layoutParams = lp(-1, -2, 0, 12) })
         val checks = mutableListOf<Pair<Employee, CheckBox>>()
         employees.forEach { e ->
@@ -1003,28 +1129,30 @@ class MainActivity : Activity() {
             cb.layoutParams = lp(-1, -2, 0, 10); c.addView(cb); checks.add(e to cb)
         }
         if (employees.isEmpty()) {
-            c.addView(infoCard("No Muse accounts yet",
-                "Broadcast garna pahila Muse account add/login gara."))
+            c.addView(infoCard(tr("Ahile Muse account chhaina", "No Muse accounts yet"),
+                tr("Broadcast garna pahila Muse account add/login gara.",
+                    "Add/log in a Muse account first to broadcast.")))
             c.addView(addAccountButton(14))
         }
-        val input = EditText(this); input.hint = "Broadcast instruction…"; input.textSize = 15.5f
+        val input = EditText(this); input.hint = tr("Broadcast instruction…", "Broadcast instruction…"); input.textSize = 15.5f
         input.setTextColor(fg()); input.setHintTextColor(sub())
         input.background = rounded(card(), 26); input.setPadding(dp(18), dp(14), dp(18), dp(14))
         input.layoutParams = lp(-1, -2, 0, 16); c.addView(input)
         val results = LinearLayout(this); results.orientation = LinearLayout.VERTICAL
-        val send = tv("Send Broadcast", 16.5f, Color.WHITE, bold = true)
-        send.gravity = Gravity.CENTER; send.background = rounded(coral, 28)
+        val send = tv(tr("Broadcast pathau", "Send Broadcast"), 16.5f, Color.WHITE, bold = true)
+        send.gravity = Gravity.CENTER; send.background = rounded(primary(), 28)
         send.setPadding(dp(16), dp(15), dp(16), dp(15)); send.layoutParams = lp(-1, -2, 0, 14)
         send.isClickable = true
         send.setOnClickListener {
             val text = input.text.toString().trim()
             val chosen = checks.filter { it.second.isChecked }.map { it.first }
-            if (text.isEmpty()) { toast("Write the broadcast instruction first"); return@setOnClickListener }
-            if (chosen.isEmpty()) { toast("Select at least one employee"); return@setOnClickListener }
+            if (text.isEmpty()) { toast(tr("Pahila broadcast instruction lekha", "Write the broadcast instruction first")); return@setOnClickListener }
+            if (chosen.isEmpty()) { toast(tr("Kamti ma euta employee chhana", "Select at least one employee")); return@setOnClickListener }
             results.removeAllViews()
-            results.addView(infoCard("Broadcast tayar bhayo",
+            results.addView(infoCard(tr("Broadcast tayar bhayo", "Broadcast prepared"),
                 "\"$text\" → ${chosen.joinToString { it.name }}" +
-                "\nRelay queue khulchha: copy → open slot → paste/send → report farkau."))
+                tr("\nRelay queue khulchha: copy → slot khola → paste/send → report farkau.",
+                    "\nRelay queue opens: copy → open slot → paste/send → bring the report back.")))
             startRelay(text, chosen, fromMuseTalk = false)
         }
         c.addView(send); c.addView(results)
@@ -1039,92 +1167,94 @@ class MainActivity : Activity() {
         c.addView(backHeader(e.name, "accounts"))
         val head = row(avatar(e.name, e.color, 72),
             col(tv(e.name, 24f, fg(), bold = true), tv(e.role, 15f, sub()),
-                tv("● ${e.status} · Last active ${e.lastActive}", 13.5f, sub()),
+                tv(tr("● ${statusLabel(e.status)} · Pachhillo active ${e.lastActive}", "● ${statusLabel(e.status)} · Last active ${e.lastActive}"), 13.5f, sub()),
                 tv(loginLabel(e), 13f, accent(), bold = true))
                 .apply { layoutParams = lp(-2, -2, 16) })
         head.background = rounded(card(), 28); head.setPadding(dp(18), dp(16), dp(18), dp(16))
         head.layoutParams = lp(-1, -2, 0, 16); c.addView(head)
         // Login / session actions — the core concept
         val loginBtn = tv(
-            if (e.loginState == "logged") "Open Muse session (Slot ${e.slotIndex})"
-            else "Login gara — Muse page kholne (Slot ${e.slotIndex})",
+            if (e.loginState == "logged") tr("Muse session khola (Slot ${e.slotIndex})", "Open Muse session (Slot ${e.slotIndex})")
+            else tr("Login gara — Muse page kholne (Slot ${e.slotIndex})", "Log in — open Muse page (Slot ${e.slotIndex})"),
             16f, Color.WHITE, bold = true)
-        loginBtn.gravity = Gravity.CENTER; loginBtn.background = rounded(coral, 28)
+        loginBtn.gravity = Gravity.CENTER; loginBtn.background = rounded(primary(), 28)
         loginBtn.setPadding(dp(16), dp(15), dp(16), dp(15))
         loginBtn.layoutParams = lp(-1, -2, 0, 16); loginBtn.isClickable = true
         loginBtn.setOnClickListener { openSlot(e) }
         c.addView(loginBtn)
         run {
-            val clearBtn = tv("Logout / Clear this slot's session", 14.5f, fg(), bold = true)
+            val clearBtn = tv(tr("Logout / Yo slot ko session safa gara", "Logout / Clear this slot's session"), 14.5f, fg(), bold = true)
             clearBtn.gravity = Gravity.CENTER; clearBtn.background = rounded(card(), 26)
             clearBtn.setPadding(dp(14), dp(12), dp(14), dp(12))
             clearBtn.layoutParams = lp(-1, -2, 0, 10); clearBtn.isClickable = true
             clearBtn.setOnClickListener {
-                AlertDialog.Builder(this).setTitle("Clear session — ${e.name}?")
-                    .setMessage("Slot ${e.slotIndex} ko matra login clear hunchha. Aru account lai kehi hudaina.")
-                    .setPositiveButton("Clear") { _, _ ->
+                AlertDialog.Builder(this).setTitle(tr("Session safa garne — ${e.name}?", "Clear session — ${e.name}?"))
+                    .setMessage(tr("Slot ${e.slotIndex} ko matra login clear hunchha. Aru account lai kehi hudaina.", "Only Slot ${e.slotIndex}'s login will be cleared. Other accounts are untouched."))
+                    .setPositiveButton(tr("Safa gara", "Clear")) { _, _ ->
                         e.loginState = "not"; save(); openSlot(e, clearAndFinish = true)
-                    }.setNegativeButton("Cancel", null).show()
+                    }.setNegativeButton(t("cancel"), null).show()
             }
             c.addView(clearBtn)
         }
-        c.addView(infoCard("Skill / Instruction", e.skill))
-        c.addView(infoCard("Latest report", e.report))
+        c.addView(infoCard(tr("Skill / Instruction", "Skill / Instruction"), e.skill))
+        c.addView(infoCard(tr("Pachhillo report", "Latest report"), reportLabel(e.report)))
         // assign task
-        c.addView(tv("Assign a task to ${e.name}", 18f, fg(), bold = true).apply { layoutParams = lp(-1, -2, 0, 20) })
-        val input = EditText(this); input.hint = "Task title / instruction…"; input.textSize = 15.5f
+        c.addView(tv(tr("${e.name} lai task deu", "Assign a task to ${e.name}"), 18f, fg(), bold = true).apply { layoutParams = lp(-1, -2, 0, 20) })
+        val input = EditText(this); input.hint = tr("Task ko title / instruction…", "Task title / instruction…"); input.textSize = 15.5f
         input.setTextColor(fg()); input.setHintTextColor(sub())
         input.background = rounded(card(), 26); input.setPadding(dp(18), dp(14), dp(18), dp(14))
         input.layoutParams = lp(-1, -2, 0, 10); c.addView(input)
-        val assign = tv("Assign Task", 16f, Color.WHITE, bold = true)
-        assign.gravity = Gravity.CENTER; assign.background = rounded(coral, 28)
+        val assign = tv(tr("Task deu", "Assign Task"), 16f, Color.WHITE, bold = true)
+        assign.gravity = Gravity.CENTER; assign.background = rounded(primary(), 28)
         assign.setPadding(dp(16), dp(14), dp(16), dp(14)); assign.layoutParams = lp(-1, -2, 0, 12)
         assign.isClickable = true
         assign.setOnClickListener {
             val title = input.text.toString().trim()
-            if (title.isEmpty()) { toast("Write the task first"); return@setOnClickListener }
+            if (title.isEmpty()) { toast(tr("Pahila task lekha", "Write the task first")); return@setOnClickListener }
             val task = TaskItem(System.currentTimeMillis(), e.id, title, "Prepared", "",
                 preparedTaskText(e, title))
             tasks.add(task); e.status = "Task prepared"; save()
             relayTaskIds = listOf(task.id); relayTitle = title
-            toast("Task tayar bhayo — copy garera ${e.name} ko slot ma send gara")
+            toast(tr("Task tayar bhayo — copy garera ${e.name} ko slot ma send gara", "Task prepared — copy it and send it in ${e.name}'s slot"))
             show("relay")
         }
         c.addView(assign)
         val myTasks = tasks.filter { it.employeeId == e.id }.reversed()
         if (myTasks.isNotEmpty()) {
-            c.addView(tv("Tasks", 18f, fg(), bold = true).apply { layoutParams = lp(-1, -2, 0, 20) })
+            c.addView(tv(t("tasks"), 18f, fg(), bold = true).apply { layoutParams = lp(-1, -2, 0, 20) })
             myTasks.forEach { t ->
-                c.addView(infoCard("${t.title} — ${t.status}",
-                    if (t.result.isBlank()) "Waiting for ${e.name} to finish…" else t.result))
+                c.addView(infoCard("${t.title} — ${statusLabel(t.status)}",
+                    if (t.result.isBlank()) tr("${e.name} sakne parkhai ma…", "Waiting for ${e.name} to finish…") else t.result))
             }
         }
         val btnRow = LinearLayout(this); btnRow.orientation = LinearLayout.HORIZONTAL
         btnRow.layoutParams = lp(-1, -2, 0, 22)
-        val edit = tv("Edit Employee", 15.5f, fg(), bold = true)
+        val edit = tv(tr("Employee milau", "Edit Employee"), 15.5f, fg(), bold = true)
         edit.gravity = Gravity.CENTER; edit.background = rounded(card(), 26)
         edit.setPadding(dp(14), dp(14), dp(14), dp(14)); edit.isClickable = true
         edit.setOnClickListener { editingId = e.id; formColor = e.color; show("addEmployee") }
         btnRow.addView(edit, weightLp(1f))
-        val remove = tv("Remove", 15.5f, Color.WHITE, bold = true)
+        val remove = tv(t("remove"), 15.5f, Color.WHITE, bold = true)
         remove.gravity = Gravity.CENTER; remove.background = rounded(Color.rgb(190, 60, 70), 26)
         remove.setPadding(dp(14), dp(14), dp(14), dp(14)); remove.isClickable = true
         remove.setOnClickListener {
-            AlertDialog.Builder(this).setTitle("Remove ${e.name}?")
-                .setMessage("Slot ${e.slotIndex} ko employee ra tasks delete hunchha. " +
-                    "Session pani clear garna 'Remove + clear session' chhana.")
-                .setPositiveButton("Remove") { _, _ ->
+            AlertDialog.Builder(this).setTitle(tr("${e.name} hataune?", "Remove ${e.name}?"))
+                .setMessage(tr("Slot ${e.slotIndex} ko employee ra task haru delete hunchha. " +
+                        "Session pani safa garna 'Hataune + session safa' chhana.",
+                    "Slot ${e.slotIndex}'s employee and tasks will be deleted. " +
+                        "Choose 'Remove + clear session' to clear the session too."))
+                .setPositiveButton(t("remove")) { _, _ ->
                     employees.removeAll { it.id == e.id }; tasks.removeAll { it.employeeId == e.id }
                     try { File(filesDir, "slot_status_${e.id}.json").delete() } catch (_: Exception) {}
-                    save(); toast("${e.name} removed"); show("accounts")
+                    save(); toast(tr("${e.name} hatayo", "${e.name} removed")); show("accounts")
                 }
-                .setNeutralButton("Remove + clear session") { _, _ ->
+                .setNeutralButton(tr("Hataune + session safa", "Remove + clear session")) { _, _ ->
                     val slotEmp = e.copy()
                     employees.removeAll { it.id == e.id }; tasks.removeAll { it.employeeId == e.id }
-                    save(); toast("${e.name} removed — session clear hudai chha")
+                    save(); toast(tr("${e.name} hatayo — session safa hudai chha", "${e.name} removed — session is being cleared"))
                     openSlot(slotEmp, clearAndFinish = true); show("accounts")
                 }
-                .setNegativeButton("Cancel", null).show()
+                .setNegativeButton(t("cancel"), null).show()
         }
         val rp = weightLp(1f); rp.setMargins(dp(10), 0, 0, 0); btnRow.addView(remove, rp)
         c.addView(btnRow)
@@ -1135,16 +1265,24 @@ class MainActivity : Activity() {
     private fun employeeFormScreen() {
         val existing = employees.firstOrNull { it.id == editingId }
         val (root, c) = screenRoot(false)
-        c.addView(backHeader(if (existing == null) "Add Muse Account" else "Edit Employee", "accounts"))
+        c.addView(backHeader(if (existing == null) tr("Muse Account thapa", "Add Muse Account") else tr("Employee milau", "Edit Employee"), "accounts"))
         c.addView(tv(if (existing == null)
-            "Kasari add garne:\n" +
-            "1) Employee ko name ra role halne (tala)\n" +
-            "2) \"Add + Login gara\" button thichne\n" +
-            "3) Muse login page khulchha — afno real Muse account login garne\n" +
-            "4) Login sakepachi \"Login bhayo — Mark logged in\" thichne\n\n" +
-            "Harek account ko afnai separate session slot ma save hunchha (max 10). " +
-            "GoMuse le password kahile dekhdaina, store pani gardaina."
-            else "Employee ko name/role/skill/colour update gara. Login session slot mai rahanchha.",
+            tr("Kasari add garne:\n" +
+                "1) Employee ko name ra role halne (tala)\n" +
+                "2) \"Thapa + Login gara\" button thichne\n" +
+                "3) Muse login page khulchha — afno real Muse account login garne\n" +
+                "4) Login sakepachi \"Login bhayo\" thichne\n\n" +
+                "Harek account ko afnai separate session slot ma save hunchha (max 10). " +
+                "GoMuse le password kahile dekhdaina, store pani gardaina.",
+                "How to add:\n" +
+                "1) Enter the employee name and role (below)\n" +
+                "2) Tap the \"Add + Log in\" button\n" +
+                "3) The Muse login page opens — log in with your real Muse account\n" +
+                "4) After login, tap \"Logged in\"\n\n" +
+                "Each account is saved in its own separate session slot (max 10). " +
+                "GoMuse never sees or stores your password.")
+            else tr("Employee ko name/role/skill/colour update gara. Login session slot mai rahanchha.",
+                "Update the employee name/role/skill/colour. The login session stays in the slot."),
             14.5f, sub()).apply { layoutParams = lp(-1, -2, 0, 12) })
         fun field(label: String, hint: String, value: String): EditText {
             c.addView(tv(label, 15f, fg(), bold = true).apply { layoutParams = lp(-1, -2, 0, 18) })
@@ -1153,10 +1291,10 @@ class MainActivity : Activity() {
             f.background = rounded(card(), 24); f.setPadding(dp(18), dp(14), dp(18), dp(14))
             f.layoutParams = lp(-1, -2, 0, 8); c.addView(f); return f
         }
-        val nameF = field("Employee name", "Employee ko name lekha", existing?.name ?: "")
-        val roleF = field("Role / Responsibility", "Employee ko role lekha — e.g. Research", existing?.role ?: "")
-        val skillF = field("Skill / Instruction", "What should this employee always do?", existing?.skill ?: "")
-        c.addView(tv("Avatar colour", 15f, fg(), bold = true).apply { layoutParams = lp(-1, -2, 0, 18) })
+        val nameF = field(tr("Employee ko name", "Employee name"), tr("Employee ko name lekha", "Write the employee name"), existing?.name ?: "")
+        val roleF = field(tr("Role / Jimmebari", "Role / Responsibility"), tr("Employee ko role lekha — jastai Research", "Write the employee role — e.g. Research"), existing?.role ?: "")
+        val skillF = field(tr("Skill / Instruction", "Skill / Instruction"), tr("Yo employee le sadhai ke garnu parchha?", "What should this employee always do?"), existing?.skill ?: "")
+        c.addView(tv(tr("Avatar ko rang", "Avatar colour"), 15f, fg(), bold = true).apply { layoutParams = lp(-1, -2, 0, 18) })
         val colors = listOf(Color.rgb(20, 170, 160), Color.rgb(40, 140, 235), Color.rgb(244, 160, 60),
             Color.rgb(150, 110, 230), pink, Color.rgb(80, 190, 140), Color.rgb(230, 90, 90), Color.rgb(90, 120, 200))
         if (formColor == 0) formColor = existing?.color ?: colors[employees.size % colors.size]
@@ -1179,29 +1317,29 @@ class MainActivity : Activity() {
             colorRow.addView(dot)
         }
         c.addView(colorRow)
-        val saveBtn = tv(if (existing == null) "Add + Login gara" else "Save Changes", 16.5f, Color.WHITE, bold = true)
-        saveBtn.gravity = Gravity.CENTER; saveBtn.background = rounded(coral, 28)
+        val saveBtn = tv(if (existing == null) tr("Thapa + Login gara", "Add + Log in") else tr("Change save gara", "Save Changes"), 16.5f, Color.WHITE, bold = true)
+        saveBtn.gravity = Gravity.CENTER; saveBtn.background = rounded(primary(), 28)
         saveBtn.setPadding(dp(16), dp(15), dp(16), dp(15)); saveBtn.layoutParams = lp(-1, -2, 0, 24)
         saveBtn.isClickable = true
         saveBtn.setOnClickListener {
             val name = nameF.text.toString().trim()
             val role = roleF.text.toString().trim()
             val skill = skillF.text.toString().trim()
-            if (name.isEmpty() || role.isEmpty()) { toast("Name and role are required"); return@setOnClickListener }
+            if (name.isEmpty() || role.isEmpty()) { toast(tr("Name ra role chahinchha", "Name and role are required")); return@setOnClickListener }
             if (existing == null) {
                 val slot = freeSlot()
-                if (slot == 0) { toast("10 wota account slot full bhayo — euta remove gara"); return@setOnClickListener }
+                if (slot == 0) { toast(tr("10 wota account slot full bhayo — euta hataune gara", "All 10 account slots are full — remove one")); return@setOnClickListener }
                 val e = Employee(System.currentTimeMillis(), name, role,
-                    skill.ifBlank { "Help the team with $role." }, formColor, "Ready", now(), "No report yet",
+                    skill.ifBlank { tr("$role ma team lai sahayog gara.", "Help the team with $role.") }, formColor, "Ready", now(), "No report yet",
                     slotIndex = slot, loginState = "opened")
                 employees.add(e); selectedId = e.id; save()
-                toastShort("$name slot $slot ma add bhayo — aba login gara")
+                toastShort(tr("$name slot $slot ma add bhayo — aba login gara", "$name added in slot $slot — now log in"))
                 show("accounts")
                 openSlot(e)
             } else {
                 existing.name = name; existing.role = role
                 existing.skill = skill.ifBlank { existing.skill }; existing.color = formColor
-                save(); toast("$name updated"); selectedId = existing.id; show("employee")
+                save(); toast(tr("$name update bhayo", "$name updated")); selectedId = existing.id; show("employee")
             }
         }
         c.addView(saveBtn)
@@ -1211,18 +1349,24 @@ class MainActivity : Activity() {
     // ---------- SESSIONS / SETTINGS / FEATURES ----------
     private fun sessionsScreen() {
         val (root, c) = screenRoot(true)
-        c.addView(headerRow("Sessions", "YOUR ROOMS AND BROADCASTS"))
+        c.addView(headerRow(t("sessions"), tr("TIMRA ROOM RA BROADCAST", "YOUR ROOMS AND BROADCASTS")))
         if (employees.isEmpty() && tasks.isEmpty()) {
-            c.addView(infoCard("No sessions yet",
-                "Kunai Muse account add bhako chhaina, kunai task pani chhaina. " +
-                "Pahilo account add gara — sessions yaha dekhinchhan."))
+            c.addView(infoCard(tr("Ahile session chhaina", "No sessions yet"),
+                tr("Kunai Muse account add bhako chhaina, kunai task pani chhaina. " +
+                    "Pahilo account add gara — session haru yaha dekhinchhan.",
+                    "No Muse account added yet and no tasks. " +
+                    "Add your first account — sessions will appear here.")))
             c.addView(addAccountButton(14))
         }
         val rows = listOf(
-            Triple("Muse Talk", "${employees.count { it.loginState == "logged" }} logged-in accounts · ${museMsgs.size} messages · group collaboration", "museTalk"),
-            Triple("Agent Talk", "Muse · Gemini · ChatGPT · Claude · ${agentMsgs.size} messages", "agentTalk"),
-            Triple("Broadcast", "One instruction to selected employees, one collected report", "broadcast"),
-            Triple("Pixel Office", "${employees.size} workers · tap a worker to open them", "office"))
+            Triple("Muse Talk", tr("${employees.count { it.loginState == "logged" }} logged-in account · ${museMsgs.size} message · group sahakarya",
+                "${employees.count { it.loginState == "logged" }} logged-in accounts · ${museMsgs.size} messages · group collaboration"), "museTalk"),
+            Triple("Agent Talk", tr("Muse · Gemini · ChatGPT · Claude · ${agentMsgs.size} message",
+                "Muse · Gemini · ChatGPT · Claude · ${agentMsgs.size} messages"), "agentTalk"),
+            Triple(t("broadcast"), tr("Chhaneka employee lai euta instruction, euta jamma report",
+                "One instruction to selected employees, one collected report"), "broadcast"),
+            Triple(officeName, tr("${employees.size} staff · staff thichera slot khola",
+                "${employees.size} staff · tap a staff member to open their slot"), "office"))
         rows.forEach { (title, body, scr) ->
             val cardL = col(tv(title, 19f, fg(), bold = true),
                 tv(body, 14f, sub()).apply { layoutParams = lp(-1, -2, 0, 5) })
@@ -1232,9 +1376,9 @@ class MainActivity : Activity() {
             c.addView(cardL)
         }
         if (tasks.isNotEmpty()) {
-            c.addView(tv("Recent tasks", 18f, fg(), bold = true).apply { layoutParams = lp(-1, -2, 0, 20) })
+            c.addView(tv(t("recentTasks"), 18f, fg(), bold = true).apply { layoutParams = lp(-1, -2, 0, 20) })
             tasks.reversed().take(6).forEach { t ->
-                c.addView(infoCard("${empName(t.employeeId)} — ${t.title}", "Status: ${t.status}" +
+                c.addView(infoCard("${empName(t.employeeId)} — ${t.title}", "Status: ${statusLabel(t.status)}" +
                     if (t.result.isBlank()) "" else "\n${t.result}"))
             }
         }
@@ -1242,44 +1386,132 @@ class MainActivity : Activity() {
     }
     private fun settingsScreen() {
         val (root, c) = screenRoot(true)
-        c.addView(headerRow("Settings", "GOMUSE v${currentVersion()} — MULTI-LOGIN SLOTS"))
-        val themeRow = row(col(tv("Light mint theme", 17f, fg(), bold = true),
-            tv(if (dark) "Dark plum theme is on" else "Light mint theme is on", 13.5f, sub()))
-            .apply { layoutParams = weightLp(1f) },
-            Switch(this).apply { isChecked = !dark
-                setOnCheckedChangeListener { _, checked -> dark = !checked; save(); show("settings") } })
-        themeRow.background = rounded(card(), 26); themeRow.setPadding(dp(18), dp(14), dp(18), dp(14))
-        themeRow.layoutParams = lp(-1, -2, 0, 18); c.addView(themeRow)
-        c.addView(infoCard("Language", "English / Indonesian room labels (prototype). Full language picker comes later."))
+        c.addView(headerRow(t("settings"), tr("GOMUSE v${currentVersion()} — MULTI-LOGIN SLOT", "GOMUSE v${currentVersion()} — MULTI-LOGIN SLOTS")))
+        // Theme picker: 3 options — Gadha / Halka / Minimal Seto.
+        val themeCard = LinearLayout(this); themeCard.orientation = LinearLayout.VERTICAL
+        themeCard.background = rounded(card(), 26)
+        themeCard.setPadding(dp(18), dp(16), dp(18), dp(16))
+        themeCard.layoutParams = lp(-1, -2, 0, 18)
+        themeCard.addView(tv(t("themePick"), 17f, fg(), bold = true))
+        themeCard.addView(tv(tr("Ahile: ${themeName()}", "Current: ${themeName()}"), 13.5f, sub())
+            .apply { layoutParams = lp(-1, -2, 0, 4) })
+        val themeChips = LinearLayout(this); themeChips.orientation = LinearLayout.HORIZONTAL
+        themeChips.layoutParams = lp(-1, -2, 0, 12)
+        listOf("Gadha", "Halka", "Minimal Seto").forEachIndexed { i, label ->
+            val chip = tv(label, 14.5f,
+                if (themeMode == i) Color.WHITE else fg(), bold = true)
+            chip.gravity = Gravity.CENTER; chip.maxLines = 1
+            chip.background = rounded(if (themeMode == i) primary() else pill(), 24,
+                if (minimal && themeMode != i) Color.argb(60, 0, 0, 0) else 0)
+            chip.setPadding(dp(8), dp(12), dp(8), dp(12)); chip.isClickable = true
+            chip.setOnClickListener { themeMode = i; save(); show("settings")
+                toast(themeName()) }
+            val chipLp = weightLp(1f)
+            if (i > 0) chipLp.setMargins(dp(8), 0, 0, 0)
+            themeChips.addView(chip, chipLp)
+        }
+        themeCard.addView(themeChips)
+        c.addView(themeCard)
+        // Office ko name (editable, default GoMuse, max 30 akshar).
+        val nameCard = LinearLayout(this); nameCard.orientation = LinearLayout.VERTICAL
+        nameCard.background = rounded(card(), 26)
+        nameCard.setPadding(dp(18), dp(16), dp(18), dp(16))
+        nameCard.layoutParams = lp(-1, -2, 0, 14)
+        nameCard.addView(tv(t("officeName"), 17f, fg(), bold = true))
+        nameCard.addView(tv(tr("Home ra GoMuse Office ma yahi name dekhchha. " +
+                "Khali chhodyo bhane GoMuse Office nai baschha.",
+                "This name is shown on Home and in GoMuse Office. " +
+                "Leave it empty to keep GoMuse Office."), 13.5f, sub())
+            .apply { layoutParams = lp(-1, -2, 0, 4) })
+        val nameInput = EditText(this); nameInput.setText(officeName)
+        nameInput.hint = tr("Office ko name lekha", "Write the office name"); nameInput.textSize = 16f
+        nameInput.setTextColor(fg()); nameInput.setHintTextColor(sub())
+        nameInput.background = rounded(pill(), 24,
+            if (minimal) Color.argb(60, 0, 0, 0) else 0)
+        nameInput.setPadding(dp(16), dp(13), dp(16), dp(13))
+        nameInput.maxLines = 1
+        nameInput.filters = arrayOf(android.text.InputFilter.LengthFilter(30))
+        nameInput.layoutParams = lp(-1, -2, 0, 12)
+        nameCard.addView(nameInput)
+        val nameSave = tv(t("save"), 15.5f, Color.WHITE, bold = true)
+        nameSave.gravity = Gravity.CENTER; nameSave.background = rounded(primary(), 24)
+        nameSave.setPadding(dp(14), dp(13), dp(14), dp(13))
+        nameSave.layoutParams = lp(-1, -2, 0, 10); nameSave.isClickable = true
+        nameSave.setOnClickListener {
+            officeName = nameInput.text.toString().trim().take(30).ifBlank { "GoMuse Office" }
+            save(); show("settings"); toast(tr("Office ko name: $officeName", "Office name: $officeName"))
+        }
+        nameCard.addView(nameSave)
+        c.addView(nameCard)
+        // Bhasha / Language: Roman Nepali (default) / English.
+        val langCard = LinearLayout(this); langCard.orientation = LinearLayout.VERTICAL
+        langCard.background = rounded(card(), 26)
+        langCard.setPadding(dp(18), dp(16), dp(18), dp(16))
+        langCard.layoutParams = lp(-1, -2, 0, 14)
+        langCard.addView(tv(t("language"), 17f, fg(), bold = true))
+        langCard.addView(tv(tr("Sabai thau ko text yahi bhasha ma dekhchha.",
+            "All app text is shown in this language."), 13.5f, sub())
+            .apply { layoutParams = lp(-1, -2, 0, 4) })
+        val langChips = LinearLayout(this); langChips.orientation = LinearLayout.HORIZONTAL
+        langChips.layoutParams = lp(-1, -2, 0, 12)
+        listOf("Roman Nepali", "English").forEachIndexed { i, label ->
+            val chip = tv(label, 14.5f, if (langMode == i) Color.WHITE else fg(), bold = true)
+            chip.gravity = Gravity.CENTER; chip.maxLines = 1
+            chip.background = rounded(if (langMode == i) primary() else pill(), 24,
+                if (minimal && langMode != i) Color.argb(60, 0, 0, 0) else 0)
+            chip.setPadding(dp(8), dp(12), dp(8), dp(12)); chip.isClickable = true
+            chip.setOnClickListener { langMode = i; Lang.mode = i; save(); show("settings")
+                toast(if (i == 0) "Bhasha: Roman Nepali" else "Language: English") }
+            val chipLp = weightLp(1f)
+            if (i > 0) chipLp.setMargins(dp(8), 0, 0, 0)
+            langChips.addView(chip, chipLp)
+        }
+        langCard.addView(langChips)
+        c.addView(langCard)
+        c.addView(infoCard(t("fullScreen"),
+            tr("App full screen ma chhalchha — mathi/tala bata swipe garda bar dekhchha, " +
+                "ani afai lukchha. Home, Office, Monitor, Sessions, Settings, Muse Talk, " +
+                "Agent Talk ra login page sabai purai screen ma khulchha.",
+                "The app runs full screen — swipe from the top/bottom edge to briefly show the bars, " +
+                "then they hide again. Home, Office, Monitor, Sessions, Settings, Muse Talk, " +
+                "Agent Talk and the login page all use the complete screen.")))
         val realSlots = employees
-        c.addView(infoCard("Muse account slots",
-            "${realSlots.count { it.loginState == "logged" }} of ${realSlots.size} accounts logged in · " +
-            "${warmSlots.size} warm tabs this session · max 10 slots.\n" +
+        c.addView(infoCard(tr("Muse account slot haru", "Muse account slots"),
+            tr("${realSlots.size} madhye ${realSlots.count { it.loginState == "logged" }} account logged in · " +
+                "${warmSlots.size} warm tab yo session ma · max 10 slot.\n",
+                "${realSlots.count { it.loginState == "logged" }} of ${realSlots.size} accounts logged in · " +
+                "${warmSlots.size} warm tabs this session · max 10 slots.\n") +
             realSlots.joinToString("\n") { "• Slot ${it.slotIndex} ${it.name} — ${it.loginState}" }
-                .ifBlank { "Kunai real account add bhako chhaina." }))
+                .ifBlank { tr("Kunai real account add bhako chhaina.", "No real account added yet.") }))
         // App Update (GitHub in-app updater)
         val updateCard = LinearLayout(this); updateCard.orientation = LinearLayout.VERTICAL
         updateCard.background = rounded(card(), 26)
         updateCard.setPadding(dp(18), dp(16), dp(18), dp(16))
         updateCard.layoutParams = lp(-1, -2, 0, 14)
-        updateCard.addView(tv("App Update", 18f, fg(), bold = true))
+        updateCard.addView(tv(t("appUpdate"), 18f, fg(), bold = true))
         val lastCheck = prefs().getString("updateLastCheck", "") ?: ""
-        updateCard.addView(tv("Current version: v${currentVersion()}\n" +
-            "Auto-check: harek app open garda GitHub (arybishal/GoMuse) ma naya " +
-            "release check hunchha. Update bhaye card aauchha — \"Update gara\" thiche " +
-            "download + install yahi bata hunchha.\n" +
-            if (lastCheck.isBlank()) "Last checked: ahile samma chhaina"
-            else "Last checked: $lastCheck",
+        updateCard.addView(tv(tr("Ahile ko version: v${currentVersion()}\n" +
+                "Auto-check: harek app kholda GitHub (arybishal/GoMuse) ma naya " +
+                "release check hunchha. Update bhaye card aauchha — \"Update gara\" thiche " +
+                "download + install yahi bata hunchha.\n" +
+                if (lastCheck.isBlank()) "Pachhillo check: ahile samma chhaina"
+                else "Pachhillo check: $lastCheck",
+                "Current version: v${currentVersion()}\n" +
+                "Auto-check: every app open checks GitHub (arybishal/GoMuse) for a new " +
+                "release. If there is an update, a card appears — tap \"Update now\" to " +
+                "download + install from here.\n" +
+                if (lastCheck.isBlank()) "Last checked: not yet"
+                else "Last checked: $lastCheck"),
             13.5f, sub()).apply { layoutParams = lp(-1, -2, 0, 6) })
-        val checkBtn = tv("Check for update", 15.5f, Color.WHITE, bold = true)
-        checkBtn.gravity = Gravity.CENTER; checkBtn.background = rounded(coral, 26)
+        val checkBtn = tv(t("checkUpdate"), 15.5f, Color.WHITE, bold = true)
+        checkBtn.gravity = Gravity.CENTER; checkBtn.background = rounded(primary(), 26)
         checkBtn.setPadding(dp(14), dp(13), dp(14), dp(13))
         checkBtn.layoutParams = lp(-1, -2, 0, 14); checkBtn.isClickable = true
         checkBtn.setOnClickListener { checkForUpdate(manual = true) }
         updateCard.addView(checkBtn)
         val pending = pendingInstallFile
         if (pending != null && pending.exists()) {
-            val installBtn = tv("Download bhako update install gara", 15f, fg(), bold = true)
+            val installBtn = tv(tr("Download bhako update install gara", "Install the downloaded update"), 15f, fg(), bold = true)
             installBtn.gravity = Gravity.CENTER; installBtn.background = rounded(pill(), 26)
             installBtn.setPadding(dp(14), dp(12), dp(14), dp(12))
             installBtn.layoutParams = lp(-1, -2, 0, 10); installBtn.isClickable = true
@@ -1287,29 +1519,42 @@ class MainActivity : Activity() {
             updateCard.addView(installBtn)
         }
         c.addView(updateCard)
-        c.addView(infoCard("About GoMuse",
-            "One workspace. Multiple AI assistants. Collaborative work.\n\n" +
-            "v${currentVersion()}: harek Muse account afnai isolated slot session ma login hunchha " +
-            "(separate process + WebView profile). Timi afai Muse ko page ma login garchhau; " +
-            "GoMuse le password dekhdaina/store gardaina, page content padhdaina, afai message " +
-            "pathaudaina — task copy garera timi send garchhau, report farkauchhau. " +
-            "Yo manual-send bato timro account safe rakhna ho (Muse terms le automated " +
-            "data collection rokchha). App ma kunai demo data chhaina — fresh install khali " +
-            "office bata suru hunchha, staff timra afnai logged-in account haru matra hun."))
-        val reset = tv("Reset app data (login sessions rahanchhan)", 15.5f, Color.WHITE, bold = true)
+        c.addView(infoCard(tr("GoMuse bare", "About GoMuse"),
+            tr("Ek workspace. Dherai AI sahayogi. Sangai kaam.\n\n" +
+                "v${currentVersion()}: harek Muse account afnai isolated slot session ma login hunchha " +
+                "(separate process + WebView profile). Timi afai Muse ko page ma login garchhau; " +
+                "GoMuse le password dekhdaina/store gardaina, page content padhdaina, afai message " +
+                "pathaudaina — task copy garera timi send garchhau, report farkauchhau. " +
+                "Yo manual-send bato timro account safe rakhna ho (Muse terms le automated " +
+                "data collection rokchha). App ma kunai demo data chhaina — fresh install khali " +
+                "office bata suru hunchha, staff timra afnai logged-in account haru matra hun.",
+                "One workspace. Multiple AI assistants. Collaborative work.\n\n" +
+                "v${currentVersion()}: each Muse account logs in in its own isolated slot session " +
+                "(separate process + WebView profile). You log in yourself on Muse's page; " +
+                "GoMuse never sees/stores your password, never reads page content, never sends " +
+                "messages itself — you copy the task, send it, and bring the report back. " +
+                "This manual-send route keeps your account safe (Muse terms prohibit automated " +
+                "data collection). The app has no demo data — a fresh install starts with an empty " +
+                "office, and staff are only your own logged-in accounts.")))
+        val reset = tv(tr("App data reset gara (login session rahanchhan)", "Reset app data (login sessions stay)"), 15.5f, Color.WHITE, bold = true)
         reset.gravity = Gravity.CENTER; reset.background = rounded(Color.rgb(190, 60, 70), 26)
         reset.setPadding(dp(14), dp(14), dp(14), dp(14)); reset.layoutParams = lp(-1, -2, 0, 18)
         reset.isClickable = true
         reset.setOnClickListener {
-            AlertDialog.Builder(this).setTitle("Reset app data?")
-                .setMessage("Employees, tasks, stats ra theme clear bhayera app khali office ma farkanchha. " +
-                    "Slot login sessions clear hudainan — harek slot bata Logout/Clear gara.")
-                .setPositiveButton("Reset") { _, _ ->
+            AlertDialog.Builder(this).setTitle(tr("App data reset garne?", "Reset app data?"))
+                .setMessage(tr("Employee, task ra stats clear bhayera app khali office ma farkanchha. " +
+                        "Theme, bhasha ra office name rahanchha. Slot login session clear hudainan — harek slot bata Logout gara.",
+                    "Employees, tasks and stats are cleared and the app returns to an empty office. " +
+                        "Theme, language and office name stay. Slot login sessions are not cleared — log out from each slot."))
+                .setPositiveButton(tr("Reset gara", "Reset")) { _, _ ->
+                    val keepTheme = themeMode; val keepLang = langMode; val keepOffice = officeName
                     prefs().edit().clear().apply(); employees.clear(); tasks.clear()
+                    themeMode = keepTheme; langMode = keepLang; Lang.mode = keepLang
+                    officeName = keepOffice; save()
                     museMsgs.clear(); agentMsgs.clear(); warmSlots.clear()
                     totalOpens = 0; opensByDay.clear(); load(); show("accounts")
-                    toast("App data reset — khali office")
-                }.setNegativeButton("Cancel", null).show()
+                    toast(tr("App data reset bhayo — khali office", "App data reset — empty office"))
+                }.setNegativeButton(t("cancel"), null).show()
         }
         c.addView(reset)
         setContentView(root)
@@ -1325,11 +1570,11 @@ class MainActivity : Activity() {
      *  always report a result. */
     private fun checkForUpdate(manual: Boolean) {
         if (updateCheckInFlight) {
-            if (manual) toast("Update check chaliraheko chha…")
+            if (manual) toast(tr("Update check chaliraheko chha…", "Update check already running…"))
             return
         }
         updateCheckInFlight = true
-        if (manual) toast("Update check gardai chhu…")
+        if (manual) toast(tr("Update check gardai chhu…", "Checking for updates…"))
         Thread {
             val (info, error) = UpdateChecker.check(currentVersion())
             handler.post {
@@ -1347,7 +1592,7 @@ class MainActivity : Activity() {
                         if (screen == "settings") show("settings")
                     }
                     else -> if (manual) {
-                        toast("GoMuse up to date chha (v${currentVersion()})")
+                        toast(tr("GoMuse up to date chha (v${currentVersion()})", "GoMuse is up to date (v${currentVersion()})"))
                         if (screen == "settings") show("settings")
                     }
                 }
@@ -1359,8 +1604,9 @@ class MainActivity : Activity() {
         val box = LinearLayout(this); box.orientation = LinearLayout.VERTICAL
         box.setPadding(dp(24), dp(20), dp(24), dp(16))
         box.background = rounded(card(), 28)
-        box.addView(tv("Update available v${info.version}", 21f, fg(), bold = true, serif = true))
-        box.addView(tv("Ahile v${currentVersion()} chha. Naya version ma ke chha:",
+        box.addView(tv(tr("Update aayo v${info.version}", "Update available v${info.version}"), 21f, fg(), bold = true, serif = true))
+        box.addView(tv(tr("Ahile v${currentVersion()} chha. Naya version ma ke chha:",
+                "You have v${currentVersion()}. What is new:"),
             13.5f, sub()).apply { layoutParams = lp(-1, -2, 0, 6) })
         box.addView(tv(info.notes, 14.5f, fg()).apply { layoutParams = lp(-1, -2, 0, 12) })
         val progress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal)
@@ -1370,11 +1616,11 @@ class MainActivity : Activity() {
         box.addView(status)
         val btnRow = LinearLayout(this); btnRow.orientation = LinearLayout.HORIZONTAL
         btnRow.layoutParams = lp(-1, -2, 0, 18)
-        val laterBtn = tv("Pachi", 15.5f, fg(), bold = true)
+        val laterBtn = tv(t("later"), 15.5f, fg(), bold = true)
         laterBtn.gravity = Gravity.CENTER; laterBtn.background = rounded(pill(), 26)
         laterBtn.setPadding(dp(14), dp(14), dp(14), dp(14)); laterBtn.isClickable = true
-        val updateBtn = tv("Update gara", 15.5f, Color.WHITE, bold = true)
-        updateBtn.gravity = Gravity.CENTER; updateBtn.background = rounded(coral, 26)
+        val updateBtn = tv(t("updateNow"), 15.5f, Color.WHITE, bold = true)
+        updateBtn.gravity = Gravity.CENTER; updateBtn.background = rounded(primary(), 26)
         updateBtn.setPadding(dp(14), dp(14), dp(14), dp(14)); updateBtn.isClickable = true
         btnRow.addView(laterBtn, weightLp(1f))
         btnRow.addView(updateBtn, weightLp(1f).apply { setMargins(dp(10), 0, 0, 0) })
@@ -1387,15 +1633,15 @@ class MainActivity : Activity() {
         updateBtn.setOnClickListener {
             updateBtn.isClickable = false; laterBtn.isClickable = false
             progress.visibility = View.VISIBLE; progress.progress = 0
-            status.text = "Download hudai chha… 0%"
+            status.text = tr("Download hudai chha… 0%", "Downloading… 0%")
             val dest = File(File(cacheDir, "updates"), "GoMuse-v${info.version}.apk")
             Thread {
                 val error = UpdateChecker.download(info, dest) { pct ->
                     handler.post {
                         if (pct >= 0) {
                             progress.progress = pct
-                            status.text = "Download hudai chha… $pct%"
-                        } else status.text = "Download hudai chha…"
+                            status.text = tr("Download hudai chha… $pct%", "Downloading… $pct%")
+                        } else status.text = tr("Download hudai chha…", "Downloading…")
                     }
                 }
                 handler.post {
@@ -1403,10 +1649,10 @@ class MainActivity : Activity() {
                     if (error != null) {
                         status.text = error
                         progress.visibility = View.GONE
-                        updateBtn.text = "Feri try gara"
+                        updateBtn.text = t("retry")
                         updateBtn.isClickable = true; laterBtn.isClickable = true
                     } else {
-                        status.text = "Download sakiyo — install khulchha"
+                        status.text = tr("Download sakiyo — install khulchha", "Download complete — opening installer")
                         dialog.dismiss()
                         installOrRequestPermission(dest)
                     }
@@ -1420,21 +1666,24 @@ class MainActivity : Activity() {
         pendingInstallFile = file
         if (Build.VERSION.SDK_INT >= 26 && !packageManager.canRequestPackageInstalls()) {
             AlertDialog.Builder(this)
-                .setTitle("Install permission chahinchha")
-                .setMessage("Update install garna Android le GoMuse lai " +
-                    "\"Install unknown apps\" permission magchha. Settings khulchha — " +
-                    "GoMuse lai allow gara, ani farke pachi install afai agadi badhchha.")
-                .setPositiveButton("Settings kholne") { _, _ ->
+                .setTitle(tr("Install permission chahinchha", "Install permission needed"))
+                .setMessage(tr("Update install garna Android le GoMuse lai " +
+                        "\"Install unknown apps\" permission magchha. Settings khulchha — " +
+                        "GoMuse lai allow gara, ani farke pachi install afai agadi badhchha.",
+                    "To install the update, Android needs GoMuse to have the " +
+                        "\"Install unknown apps\" permission. Settings will open — " +
+                        "allow GoMuse, and the install continues when you return."))
+                .setPositiveButton(tr("Settings khola", "Open Settings")) { _, _ ->
                     awaitingInstallPermission = true
                     try {
                         startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
                             Uri.parse("package:$packageName")))
                     } catch (_: Exception) {
                         awaitingInstallPermission = false
-                        toast("Settings khulena — phone Settings → Apps → GoMuse → Install unknown apps allow gara")
+                        toast(tr("Settings khulena — phone Settings → Apps → GoMuse → Install unknown apps allow gara", "Settings did not open — phone Settings → Apps → GoMuse → allow Install unknown apps"))
                     }
                 }
-                .setNegativeButton("Pachi", null).show()
+                .setNegativeButton(t("later"), null).show()
         } else launchInstall(file)
     }
 
@@ -1448,20 +1697,32 @@ class MainActivity : Activity() {
             }
             startActivity(intent)
         } catch (e: Exception) {
-            toast("Install khulena — Settings → App Update bata feri try gara (${e.javaClass.simpleName})")
+            toast(tr("Install khulena — Settings → App Update bata feri try gara (${e.javaClass.simpleName})", "Installer did not open — try again from Settings → App Update (${e.javaClass.simpleName})"))
         }
     }
 
     private fun featuresScreen() {
         val (root, c) = screenRoot(false)
-        c.addView(backHeader("Features", "accounts"))
+        c.addView(backHeader(t("features"), "accounts"))
         val feats = listOf(
-            Triple("Add Muse Accounts", "Real Muse account login gara — harek account afnai separate session slot ma employee banchha (max 10).", "addEmployee"),
-            Triple("Muse Talk", "Instruction deu, harek logged-in employee ko task tayar hunchha, report group ma farkanchha.", "museTalk"),
-            Triple("Agent Talk", "Muse, Gemini, ChatGPT and Claude in one room, divided by responsibility.", "agentTalk"),
-            Triple("Broadcast", "One instruction to selected employees, replies collected into one report.", "broadcast"),
-            Triple("Pixel Office", "Watch your AI staff in the office; tap a worker for status and report.", "office"),
-            Triple("Monitor", "Session summary, activity and All Slots Progress reports.", "monitor"))
+            Triple(tr("Muse Account thapa", "Add Muse Accounts"),
+                tr("Real Muse account login gara — harek account afnai separate session slot ma employee banchha (max 10).",
+                    "Log in real Muse accounts — each account becomes an employee in its own separate session slot (max 10)."), "addEmployee"),
+            Triple("Muse Talk",
+                tr("Instruction deu, harek logged-in employee ko task tayar hunchha, report group ma farkanchha.",
+                    "Give an instruction, each logged-in employee gets a prepared task, reports come back to the group."), "museTalk"),
+            Triple("Agent Talk",
+                tr("Muse, Gemini, ChatGPT ra Claude eutai room ma, responsibility anusar baadiyeko.",
+                    "Muse, Gemini, ChatGPT and Claude in one room, divided by responsibility."), "agentTalk"),
+            Triple(t("broadcast"),
+                tr("Chhaneka employee lai euta instruction, jawaf haru euta report ma jamma.",
+                    "One instruction to selected employees, replies collected into one report."), "broadcast"),
+            Triple("GoMuse Office",
+                tr("Staff haru ko list — name, role, slot ra login status; thichera slot khola.",
+                    "Staff list — name, role, slot and login status; tap to open the slot."), "office"),
+            Triple(t("monitor"),
+                tr("Session summary, activity ra Sabai Slot ko Progress report.",
+                    "Session summary, activity and All Slots Progress reports."), "monitor"))
         feats.forEach { (title, body, scr) ->
             val cardL = col(tv(title, 18f, fg(), bold = true),
                 tv(body, 14f, sub()).apply { layoutParams = lp(-1, -2, 0, 5) })
@@ -1473,8 +1734,10 @@ class MainActivity : Activity() {
             }
             c.addView(cardL)
         }
-        c.addView(tv("Note: real Muse slots ma timi afai login/send garchhau (account safety). " +
-            "Agent Talk replies simulated hun jaba samma API keys connect hudainan.",
+        c.addView(tv(tr("Note: real Muse slot ma timi afai login/send garchhau (account safety). " +
+                "Agent Talk ko jawaf simulated hun jaba samma API key connect hudainan.",
+                "Note: in real Muse slots you log in/send yourself (account safety). " +
+                "Agent Talk replies are simulated until API keys connect."),
             12.5f, sub()).apply { layoutParams = lp(-1, -2, 4, 14) })
         setContentView(root)
     }
