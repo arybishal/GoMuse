@@ -1,4 +1,4 @@
-# GoMuse v0.3.4 — Crash Fix, 1-Step Back, Update Card Fix (multi-login slots, in-app updater)
+# GoMuse v0.4.0 — Pixel Office Farkiyo, Muse Talk Group Chat (multi-login slots, in-app updater)
 
 One workspace. Multiple AI assistants. Collaborative work.
 
@@ -67,8 +67,44 @@ the final report is compiled in the group chat. Muse employees never get
 fake/simulated replies; only Agent Talk model replies are simulated (and
 labelled) until API keys connect.
 
-## What works in v0.3.4
+## What works in v0.4.0
 
+- **v0.4.0 Pixel Office farkiyo:** floor plan (boss/work/lounge/kitchen/
+  meeting/hallway) with animated pixel workers = real staff only, name
+  labels, speech bubble with latest task/report, tap worker = open slot,
+  long-press = rename staff. Office name renameable in Settings and from
+  the Pixel Office screen (default "GoMuse Office"). Home card shows a
+  mini floor plan; Office tab = floor plan + staff list.
+- **v0.4.0 Muse Talk relay group chat:** room list, create group
+  (name + members), 1-to-1 chat from staff cards, thread with rounds and
+  turn indicator, recipient picker (everyone / one member), prepared
+  prompt with group context (accounts read each other's replies),
+  "Open slot + copy", paste reply back into the thread, final report
+  compile + copy. Rooms/messages persist locally. Still no JS
+  injection/scraping/auto-send — account safety boundary unchanged.
+- **v0.4.0 smoothness/120fps:** highest display refresh rate requested
+  (preferredDisplayModeId, API-guarded, Main + Slot), hardware
+  acceleration, Choreographer delta-time Pixel Office animation with
+  cached static floor-plan bitmap and zero-alloc draw, short screen
+  transitions, async save/file-backup/photo decode off main thread.
+- **v0.4.0 staff profile photo:** gallery/photo-picker (no permission),
+  centre-crop circle, internal storage per staff id, change/remove,
+  shown on Home/Office/Pixel Office/group thread/Monitor; initial
+  avatar when no photo. Decode downscaled to max 512 off main thread.
+- **v0.4.0 Boss→Manager→Staff:** staff level Boss/Manager/Staff (form +
+  card badge); Muse Talk "Boss ko kaam" flow — Boss writes work, picks
+  Manager, Manager division prompt, staff task prompts with division
+  context, Round 2 staff-staff comments, Manager final report prompt,
+  Boss approve = Done (Monitor status). All relay, no auto-send/scrape.
+- **v0.4.0 Agent Talk audit:** Broadcast/Muse Talk/Agent Talk/Features
+  flows audited; Agent Talk no longer gives simulated replies — Gemini
+  API key (Manage, local storage only, never logged) gives real API
+  replies, without a key it clearly says so in Roman Nepali.
+- **v0.4.0 Social tab fix:** Social/Agent AI tabs always show content;
+  tab rebuilds start scrolled to top (blank white screen fixed).
+- **v0.4.0 staff-data safety:** tolerant per-item parse, staff restore
+  from backup (pref + atomic file) if the main copy is damaged/empty,
+  damaged data is never overwritten by an empty list, synchronous save.
 - **v0.3.4 crash fix:** v0.3.3 could fail to open (unguarded API 30+
   `WindowInsets.Type` calls in insets listeners crash Android 9/10;
   startup had no guards). Now: crash handler first, full-screen/theme/

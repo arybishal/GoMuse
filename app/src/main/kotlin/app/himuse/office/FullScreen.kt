@@ -19,7 +19,29 @@ import android.view.WindowManager
  * NoSuchMethodError and the app never opened. Full-screen must never
  * be able to crash startup: failures fall back to normal bars.
  */
+/**
+ * Smoothness (v0.4.0): ask the display for its highest refresh rate
+ * (120Hz phone ma 120fps). Guarded by API, never crashes startup.
+ */
+fun Activity.requestHighestRefreshRate() {
+    try {
+        val w = window ?: return
+        if (Build.VERSION.SDK_INT >= 23) {
+            @Suppress("DEPRECATION")
+            val display = if (Build.VERSION.SDK_INT >= 30) display
+                else windowManager.defaultDisplay
+            val best = display?.supportedModes?.maxByOrNull { it.refreshRate }
+            if (best != null) {
+                w.attributes = w.attributes.apply {
+                    preferredDisplayModeId = best.modeId
+                }
+            }
+        }
+    } catch (_: Throwable) {}
+}
+
 fun Activity.applyGoMuseFullScreen() {
+    requestHighestRefreshRate()
     try {
         val w = window ?: return
         if (Build.VERSION.SDK_INT >= 28) {
