@@ -77,6 +77,7 @@ class MainActivity : Activity() {
     private val roomMsgs = mutableListOf<RoomMsg>()
     private var selectedRoomId = -1L
     private var recipientId = 0L   // 0 = sabai member, else employee id
+    private var manualMode = true  // Manual (default): message jastako testai; Template: role/context prompt
     private var employeesDamaged = false  // parse fail: never overwrite staff data
     private var allowEmptyStaffSave = false // only intentional delete/reset
     private var staffLoaded = false         // save() before load() must not wipe staff
@@ -287,6 +288,7 @@ class MainActivity : Activity() {
         themeMode = prefs().getInt("themeMode", if (prefs().getBoolean("dark", true)) 0 else 1)
             .coerceIn(0, 2)
         langMode = prefs().getInt("langMode", 0).coerceIn(0, 1); Lang.mode = langMode
+        manualMode = prefs().getBoolean("manualMsgMode", true)
         officeName = prefs().getString("officeName", "GoMuse Office")?.trim()
             ?.take(30)?.ifBlank { "GoMuse Office" } ?: "GoMuse Office"
         totalOpens = prefs().getInt("totalOpens", 0)
@@ -373,6 +375,7 @@ class MainActivity : Activity() {
             .putInt("langMode", langMode).putString("officeName", officeName)
             .putString("tasks", ta.toString()).putString("rooms", ra.toString())
             .putString("roomMsgs", rma.toString()).putInt("totalOpens", totalOpens)
+            .putBoolean("manualMsgMode", manualMode)
             .putString("opensByDay", od.toString())
         // NEVER overwrite staff data with an empty list unless the user
         // intentionally deleted/reset. Also never before load() ran
@@ -1013,15 +1016,47 @@ class MainActivity : Activity() {
     // ---------- PIXEL OFFICE (farkiyo v0.4.0, name rename milne) ----------
     private fun photoMap(): Map<Long, Bitmap> =
         employees.mapNotNull { e -> staffPhoto(e)?.let { e.id to it } }.toMap()
-    private fun pixelWorkers(): List<PixelWorker> = employees.map { e ->
-        val latest = tasks.lastOrNull { it.employeeId == e.id }
-        val bubble = when {
-            latest != null && latest.result.isNotBlank() -> latest.result
-            latest != null -> "Task: ${latest.title}"
-            e.report.isNotBlank() && e.report != "No report yet" -> e.report
-            else -> ""
+    /** Animation rules (v0.4.3): meeting (group/boss-flow pending task)
+     *  > login baki > Boss desk > kaam (pending task) > khali interaction. */
+    private fun pixelWorkers(): List<PixelWorker> {
+        val pending = tasks.filter { it.status == "Prepared" || it.status == "Sent" }
+        val meetingRoomIds = pending.filter { it.roomId >= 0 }
+            .groupBy { it.roomId }.filter { (rid, ts) ->
+                val room = rooms.firstOrNull { it.id == rid }
+                room != null && room.memberIds.size >= 2 &&
+                    (ts.any { it.stage.startsWith("boss") } || ts.size >= 2)
+            }.keys
+        val meetingIds = rooms.filter { it.id in meetingRoomIds }
+            .flatMap { it.memberIds }.toSet()
+        val speakerId = pending.firstOrNull { it.roomId in meetingRoomIds }?.employeeId
+        return employees.map { e ->
+            val latest = tasks.lastOrNull { it.employeeId == e.id }
+            val bubble = when {
+                latest != null && latest.status != "Done" -> "Task: ${latest.title}"
+                latest != null && latest.result.isNotBlank() -> latest.result
+                e.report.isNotBlank() && e.report != "No report yet" -> e.report
+                else -> ""
+            }
+            val mode = when {
+                e.id in meetingIds -> PixelMode.MEETING
+                e.loginState != "logged" -> PixelMode.WAIT
+                e.level == "Boss" -> PixelMode.BOSS
+                pending.any { it.employeeId == e.id } || e.status == "Working" -> PixelMode.WORK
+                else -> PixelMode.IDLE
+            }
+            PixelWorker(e.id, e.name, e.color, e.loginState == "logged", bubble,
+                mode, e.level, speaking = e.id == speakerId)
         }
-        PixelWorker(e.id, e.name, e.color, e.loginState == "logged", bubble)
+    }
+    private fun pixelLegend(): String {
+        val ws = pixelWorkers()
+        fun n(m: PixelMode) = ws.count { it.mode == m }
+        return tr("💻 Kaam ma ${n(PixelMode.WORK) + n(PixelMode.BOSS)} · " +
+            "🤝 Meeting ma ${n(PixelMode.MEETING)} · ☕ Khali ${n(PixelMode.IDLE)} · " +
+            "💤 Login baki ${n(PixelMode.WAIT)}",
+            "💻 Working ${n(PixelMode.WORK) + n(PixelMode.BOSS)} · " +
+            "🤝 In meeting ${n(PixelMode.MEETING)} · ☕ Idle ${n(PixelMode.IDLE)} · " +
+            "💤 Login pending ${n(PixelMode.WAIT)}")
     }
     /** Office name rename — Settings bata pani, Pixel Office bata pani. */
     private fun renameOfficeDialog() {
@@ -1129,6 +1164,8 @@ class MainActivity : Activity() {
                     "${employees.size} staff · ${employees.count { it.loginState == "logged" }} logged-in · " +
                     "speech bubble shows the latest task/report."),
             13f, sub()).apply { layoutParams = lp(-1, -2, 6, 10) })
+        officeCard.addView(tv(pixelLegend(), 13.5f, fg(), bold = true)
+            .apply { layoutParams = lp(-1, -2, 6, 6) })
         c.addView(officeCard)
         val logged = employees.count { it.loginState == "logged" }
         c.addView(infoCard(t("officeSummary"),
@@ -1510,10 +1547,10 @@ class MainActivity : Activity() {
             }
             -2L -> {  // system
                 line.gravity = Gravity.CENTER
-                val bubble = tv(m.text, 13.5f, if (minimal) sub() else Color.rgb(230, 220, 210))
+                val bubble = tv(m.text, 13.5f, if (minimal) Color.rgb(40, 36, 40) else Color.WHITE, bold = true)
                 bubble.gravity = Gravity.CENTER
-                bubble.background = rounded(if (minimal) Color.rgb(245, 245, 245)
-                    else Color.argb(120, 255, 255, 255), 20)
+                bubble.background = rounded(if (minimal) Color.rgb(232, 232, 232)
+                    else Color.argb(225, 44, 34, 46), 20)
                 bubble.setPadding(dp(16), dp(10), dp(16), dp(10))
                 bubble.layoutParams = LinearLayout.LayoutParams(dp(300), -2)
                 line.addView(bubble)
@@ -1559,19 +1596,26 @@ class MainActivity : Activity() {
                 if (minimal) sub() else Color.rgb(90, 78, 30)))
             .apply { layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
                 .apply { setMargins(dp(10), 0, 0, 0) } })
-        header.addView(tv(tr("Boss ko kaam", "Boss task"), 13.5f,
+        header.addView(tv(tr("Boss kaam", "Boss task"), 13f,
             if (minimal) Color.WHITE else Color.rgb(30, 28, 24), bold = true).apply {
             background = rounded(if (minimal) Color.rgb(17, 17, 17)
                 else Color.argb(70, 0, 0, 0), 20)
             setPadding(dp(12), dp(8), dp(12), dp(8)); isClickable = true
             layoutParams = lp(-2, -2, 0, 0, 8)
             setOnClickListener { bossWorkDialog(room) } })
-        header.addView(tv(tr("Final report", "Final report"), 13.5f,
+        val hasReply = roomMsgs.any { it.roomId == room.id && it.senderId > 0 }
+        header.addView(tv(tr("Final report", "Final report"), 13f,
             if (minimal) Color.WHITE else Color.rgb(30, 28, 24), bold = true).apply {
             background = rounded(if (minimal) Color.rgb(17, 17, 17)
                 else Color.argb(70, 0, 0, 0), 20)
-            setPadding(dp(12), dp(8), dp(12), dp(8)); isClickable = true
-            setOnClickListener { finalReportDialog(room) } })
+            setPadding(dp(10), dp(8), dp(10), dp(8)); isClickable = true
+            maxLines = 1
+            alpha = if (hasReply) 1f else 0.35f
+            setOnClickListener {
+                if (hasReply) finalReportDialog(room)
+                else toast(tr("Pahila staff ko jawaf hala — final report tespachi matra",
+                    "Add a staff reply first — final report after that"))
+            } })
         colL.addView(header)
         // Member chips with login status
         val chipRow = LinearLayout(this); chipRow.orientation = LinearLayout.HORIZONTAL
@@ -1635,10 +1679,88 @@ class MainActivity : Activity() {
                 "No messages yet.\n\nWrite below — the app prepares a prompt for each member, " +
                 "you paste/send it in their slot, and replies land in this thread."),
             15f, sub()).apply { gravity = Gravity.CENTER; setPadding(dp(20), dp(36), dp(20), dp(36)) })
+        // Step guide card (v0.4.3): relay flow safa Roman Nepali ma.
+        val guide = LinearLayout(this); guide.orientation = LinearLayout.VERTICAL
+        guide.background = rounded(card(), 24); guide.setPadding(dp(18), dp(14), dp(18), dp(14))
+        guide.layoutParams = lp(-1, -2, 0, 12)
+        guide.addView(tv(tr("Kasari kaam garchha? (Manual relay)",
+            "How it works (manual relay)"), 16f, fg(), bold = true))
+        guide.addView(tv(tr(
+            "1) Tala message lekhera \"Pathauna tayar gara\" thicha\n" +
+            "2) Harek staff ko \"Slot khola + copy\" thicha — message copy hunchha, slot khulchha\n" +
+            "3) Slot bhitra paste garera afai Send gara\n" +
+            "4) Staff ko jawaf copy garera yaha \"Jawaf hala\" ma hala\n\n" +
+            "App le afai message pathaudaina (auto-send/scrape chhaina) — timro account safe rakhna. " +
+            (if (manualMode) "Manual mode: timro message jastako testai jancha, template thapdaina."
+             else "Template mode: role + group context sahit prompt jancha."),
+            "1) Write below and tap Prepare\n2) Tap each staff's Open slot + copy\n" +
+            "3) Paste and send it yourself in the slot\n4) Copy the reply back via Add reply\n\n" +
+            "The app never auto-sends (no auto-send/scraping) — to keep your account safe."),
+            13.5f, fg()).apply { layoutParams = lp(-1, -2, 0, 8) })
+        box.addView(guide)
         msgs.forEach { box.addView(roomMsgView(it)) }
+        // Pending staff cards thread mai: thulo button, status safa.
+        val roomTasks = tasks.filter { it.roomId == room.id && it.round == room.round }
+        roomTasks.forEach { t ->
+            val e = employees.firstOrNull { it.id == t.employeeId } ?: return@forEach
+            val statusTxt = when (t.status) {
+                "Prepared" -> tr("● Tayar — slot ma pathauna baki", "● Ready — not sent to slot yet")
+                "Sent" -> tr("● Pathako — jawaf parkhiraheko", "● Sent — waiting for reply")
+                else -> tr("● Jawaf aako ✓", "● Reply received ✓")
+            }
+            val cardL = LinearLayout(this); cardL.orientation = LinearLayout.VERTICAL
+            cardL.background = rounded(card(), 24); cardL.setPadding(dp(16), dp(13), dp(16), dp(13))
+            cardL.layoutParams = lp(-1, -2, 0, 12)
+            cardL.addView(row(avatarFor(e, 44),
+                col(tv(e.name, 17f, fg(), bold = true), tv(statusTxt, 13f, sub()))
+                    .apply { layoutParams = lp(-2, -2, 12).apply { weight = 1f; width = 0 } }))
+            if (t.status != "Done") {
+                val btns = LinearLayout(this); btns.orientation = LinearLayout.HORIZONTAL
+                btns.layoutParams = lp(-1, -2, 0, 12)
+                val openBtn = tv(tr("Slot khola + copy", "Open slot + copy"), 14.5f, Color.WHITE, bold = true)
+                openBtn.gravity = Gravity.CENTER; openBtn.background = rounded(primary(), 24)
+                openBtn.setPadding(dp(10), dp(13), dp(10), dp(13)); openBtn.isClickable = true
+                openBtn.setOnClickListener {
+                    copyText("GoMuse message ${e.name}", t.preparedText)
+                    if (t.status == "Prepared") { t.status = "Sent"; e.status = "Working"; save() }
+                    toast(tr("Message copy bhayo — slot ma paste garera Send gara",
+                        "Message copied — paste and send in the slot"))
+                    openSlot(e)
+                }
+                btns.addView(openBtn, weightLp(1f))
+                val replyBtn = tv(tr("Jawaf hala", "Add reply"), 14.5f, fg(), bold = true)
+                replyBtn.gravity = Gravity.CENTER; replyBtn.background = rounded(pill(), 24)
+                replyBtn.setPadding(dp(10), dp(13), dp(10), dp(13)); replyBtn.isClickable = true
+                replyBtn.setOnClickListener { pasteReportDialog(t, e) }
+                btns.addView(replyBtn, weightLp(1f).apply { setMargins(dp(8), 0, 0, 0) })
+                cardL.addView(btns)
+            }
+            box.addView(cardL)
+        }
         scroll.addView(box)
         colL.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
         scroll.post { scroll.fullScroll(View.FOCUS_DOWN) }
+        // Mode toggle: Manual (default, jastako testai) / Template (role+context)
+        val modeRow = LinearLayout(this); modeRow.orientation = LinearLayout.HORIZONTAL
+        modeRow.gravity = Gravity.CENTER_VERTICAL
+        modeRow.setPadding(dp(14), dp(8), dp(14), dp(2))
+        modeRow.addView(tv(tr("Mode:", "Mode:"), 13.5f, sub(), bold = true))
+        listOf(true to tr("✍ Manual", "✍ Manual"), false to tr("Template", "Template"))
+            .forEach { (isManual, label) ->
+                val chip = tv(label, 13.5f,
+                    if (manualMode == isManual) Color.WHITE else fg(), bold = true)
+                chip.background = rounded(if (manualMode == isManual) primary() else card(), 20)
+                chip.setPadding(dp(14), dp(8), dp(14), dp(8)); chip.isClickable = true
+                chip.setOnClickListener {
+                    manualMode = isManual; save(); show("room", push = false)
+                    toast(if (isManual) tr("Manual mode: message jastako testai jancha",
+                            "Manual mode: your message goes exactly as written")
+                        else tr("Template mode: role + context prompt jancha",
+                            "Template mode: role + context prompt"))
+                }
+                modeRow.addView(chip, lp(-2, -2, 8, 0, 0))
+            }
+        colL.addView(modeRow)
         // Recipient selector: Sabai / one member
         val recRow = LinearLayout(this); recRow.orientation = LinearLayout.HORIZONTAL
         recRow.setPadding(dp(14), dp(6), dp(14), dp(2))
@@ -1731,16 +1853,17 @@ class MainActivity : Activity() {
             instruction, room.round, "Sent", now()))
         val created = mutableListOf<TaskItem>()
         targets.forEachIndexed { i, e ->
+            val prepared = if (manualMode) instruction else groupPrompt(e, room, instruction)
             val t = TaskItem(System.currentTimeMillis() + 10 + i, e.id, instruction,
-                "Prepared", "", groupPrompt(e, room, instruction), room.id, room.round)
+                "Prepared", "", prepared, room.id, room.round)
             tasks.add(t); created.add(t); e.status = "Task prepared"
         }
         save()
         relayTaskIds = created.map { it.id }
         relayTitle = instruction
-        toast(tr("Prompt tayar bhayo — Slot khola + copy thicha, paste/send gara, jawaf farkau",
-            "Prompts ready — tap Open slot + copy, paste/send, bring the reply back"))
-        show("relay")
+        toast(tr("Tayar bhayo — tala harek staff ko \"Slot khola + copy\" thicha, paste/send gara, jawaf hala",
+            "Ready — tap each staff's Open slot + copy below, paste/send, add the reply"))
+        show("room", push = false)
     }
     // ---------- BOSS -> MANAGER -> STAFF workflow ----------
     private fun bossWorkDialog(room: ChatRoom) {
@@ -2033,7 +2156,13 @@ class MainActivity : Activity() {
             compile.gravity = Gravity.CENTER; compile.background = rounded(primary(), 28)
             compile.setPadding(dp(16), dp(15), dp(16), dp(15))
             compile.layoutParams = lp(-1, -2, 0, 18); compile.isClickable = true
+            compile.alpha = if (doneCount > 0) 1f else 0.35f
             compile.setOnClickListener {
+                if (doneCount == 0) {
+                    toast(tr("Pahila kamti ma euta jawaf hala — final report tespachi matra",
+                        "Add at least one reply first — final report after that"))
+                    return@setOnClickListener
+                }
                 val lines = queue.joinToString("\n") { t ->
                     val e = employees.firstOrNull { it.id == t.employeeId }
                     "• ${e?.name} (${e?.role}) — ${statusLabel(t.status)}" +
@@ -2082,7 +2211,8 @@ class MainActivity : Activity() {
                 save()
                 if (t.stage.startsWith("boss")) handleBossStage(t, report)
                 toast(tr("${e.name} ko jawaf group thread ma gayo", "${e.name}'s reply added to the group thread"))
-                show("relay", push = false)
+                if (t.roomId > 0) { selectedRoomId = t.roomId; show("room", push = false) }
+                else show("relay", push = false)
             }
             .setNegativeButton(t("cancel"), null).show()
     }

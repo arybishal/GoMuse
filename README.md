@@ -1,4 +1,4 @@
-# GoMuse v0.4.2 — Pixel Office Card Redesign, Scroll/Nav Fix (multi-login slots, in-app updater)
+# GoMuse v0.4.3 — Pixel Office Animation Rules (multi-login slots, in-app updater)
 
 One workspace. Multiple AI assistants. Collaborative work.
 
@@ -66,6 +66,25 @@ into Muse Talk. Task status: Prepared → Sent → Report received → Done;
 the final report is compiled in the group chat. Muse employees never get
 fake/simulated replies; only Agent Talk model replies are simulated (and
 labelled) until API keys connect.
+
+## What works in v0.4.3
+- **v0.4.3 Pixel Office animation state machine:** WORK = fixed desk,
+  seated typing + monitor glow/code blink; IDLE = sofa/coffee/chat/
+  stretch/hallway human-like interaction (Manager sometimes reports
+  to Boss room); MEETING = group/Boss-flow members seated around the
+  meeting table, Manager/Boss head seat, speaker bubble + raised hand,
+  others nod; BOSS = boss desk; WAIT (login pending) = desk + Zzz.
+  Waypoint routing via hallway/doors (no walking over furniture/walls),
+  separation, non-overlapping name labels, walk leg-swing + facing,
+  Choreographer delta-time (120fps, pause off-screen). Office screen
+  legend line: working / meeting / idle / login-pending counts.
+- **v0.4.3 group chat UX + Manual mode:** step guide card in thread,
+  per-staff big Slot khola + copy / Jawaf hala cards in the thread with
+  Tayar/Pathako/Jawaf aako status, Final report enabled only after a
+  reply, high-contrast system bubbles, header buttons not cut.
+  Composer mode toggle Manual (default — message copied exactly as
+  written, no template/context) / Template (role+context prompt),
+  persisted. No auto-send/scraping, stated clearly in UI.
 
 ## What works in v0.4.2
 - **v0.4.2 Pixel Office home card redesign:** Manager mascot, office
