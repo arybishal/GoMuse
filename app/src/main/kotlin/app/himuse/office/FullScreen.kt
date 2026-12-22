@@ -9,51 +9,89 @@ import android.view.WindowInsetsController
 import android.view.WindowManager
 
 /**
- * GoMuse full screen (v0.3.3, Bishal: "complete screen occupy garos"):
- * every screen (MainActivity home/office/monitor/sessions/settings/
- * Muse Talk/Agent Talk + every slot login) hides the status bar and
- * navigation bar and occupies the complete display edge-to-edge.
- * Swipe from an edge shows the bars briefly, then they auto-hide
- * (BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE / IMMERSIVE_STICKY).
+ * GoMuse full screen: hides status/navigation bars, complete display
+ * edge-to-edge; edge swipe shows bars briefly then auto-hides.
  *
- * Call from onCreate, onResume and onWindowFocusChanged(true) so bars
- * re-hide after dialogs, keyboard, installer or system settings return.
- * Layout safety is handled by the activities' window-insets listeners,
- * which pad only for the display cutout (notch) and the keyboard (IME),
- * never for the hidden system bars, so content does not jump when the
- * transient bars appear.
+ * v0.3.4 crash fix: EVERYTHING here is defensive. v0.3.3 called
+ * WindowInsets.Type.* / getInsets(Type) unguarded in the activities'
+ * insets listeners — those APIs exist only on API 30+, so on Android
+ * 9/10 (minSdk 28, e.g. LDPlayer) the first layout pass threw
+ * NoSuchMethodError and the app never opened. Full-screen must never
+ * be able to crash startup: failures fall back to normal bars.
  */
 fun Activity.applyGoMuseFullScreen() {
-    val w = window
-    // Content may extend into the notch/cutout area (short edges);
-    // activities pad for the cutout insets where needed.
-    if (Build.VERSION.SDK_INT >= 28) {
-        w.attributes = w.attributes.apply {
-            layoutInDisplayCutoutMode =
-                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+    try {
+        val w = window ?: return
+        if (Build.VERSION.SDK_INT >= 28) {
+            try {
+                w.attributes = w.attributes.apply {
+                    layoutInDisplayCutoutMode =
+                        WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                }
+            } catch (_: Throwable) {}
         }
-    }
-    @Suppress("DEPRECATION")
-    w.statusBarColor = Color.TRANSPARENT
-    @Suppress("DEPRECATION")
-    w.navigationBarColor = Color.TRANSPARENT
-    if (Build.VERSION.SDK_INT >= 30) {
-        w.setDecorFitsSystemWindows(false)
-        w.insetsController?.let { c ->
-            c.systemBarsBehavior =
-                WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-            c.hide(WindowInsets.Type.statusBars() or WindowInsets.Type.navigationBars())
+        try {
+            @Suppress("DEPRECATION") w.statusBarColor = Color.TRANSPARENT
+            @Suppress("DEPRECATION") w.navigationBarColor = Color.TRANSPARENT
+        } catch (_: Throwable) {}
+        if (Build.VERSION.SDK_INT >= 30) {
+            try {
+                w.setDecorFitsSystemWindows(false)
+                w.insetsController?.let { c ->
+                    c.systemBarsBehavior =
+                        WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                    c.hide(WindowInsets.Type.statusBars() or WindowInsets.Type.navigationBars())
+                }
+            } catch (_: Throwable) {}
+        } else {
+            try {
+                @Suppress("DEPRECATION")
+                w.decorView.systemUiVisibility =
+                    View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or
+                    View.SYSTEM_UI_FLAG_FULLSCREEN or
+                    View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
+                    View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or
+                    View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION or
+                    View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+            } catch (_: Throwable) {}
         }
-    } else {
-        // API 28-29 legacy immersive sticky: swipe reveals bars briefly,
-        // they auto-hide again; layout stays full-bleed behind them.
-        @Suppress("DEPRECATION")
-        w.decorView.systemUiVisibility =
-            View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or
-            View.SYSTEM_UI_FLAG_FULLSCREEN or
-            View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
-            View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or
-            View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION or
-            View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+    } catch (_: Throwable) {
+        // Never let full-screen kill the app; normal bars are fine.
     }
+}
+
+/**
+ * Pad [root] only for display cutout (notch) + keyboard (IME), never
+ * for hidden system bars, so headers/bottom nav/composers are not cut
+ * and layout does not jump when transient bars appear.
+ * API-safe: WindowInsets.Type is API 30+ only; older Android uses the
+ * legacy cutout/system-window insets. Any failure = zero padding.
+ */
+fun applyCutoutImePadding(root: View) {
+    try {
+        root.setOnApplyWindowInsetsListener { v, insets ->
+            try {
+                var left = 0; var top = 0; var right = 0; var bottom = 0
+                if (Build.VERSION.SDK_INT >= 30) {
+                    val cut = insets.getInsets(WindowInsets.Type.displayCutout())
+                    val ime = insets.getInsets(WindowInsets.Type.ime())
+                    left = cut.left; top = cut.top; right = cut.right
+                    bottom = maxOf(cut.bottom, ime.bottom)
+                } else {
+                    val cut = insets.displayCutout
+                    if (cut != null) {
+                        left = cut.safeInsetLeft; top = cut.safeInsetTop
+                        right = cut.safeInsetRight; bottom = cut.safeInsetBottom
+                    }
+                    @Suppress("DEPRECATION")
+                    bottom = maxOf(bottom, insets.systemWindowInsetBottom)
+                }
+                v.setPadding(left, top, right, bottom)
+            } catch (_: Throwable) {
+                try { v.setPadding(0, 0, 0, 0) } catch (_: Throwable) {}
+            }
+            insets
+        }
+        root.requestApplyInsets()
+    } catch (_: Throwable) {}
 }

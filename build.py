@@ -22,8 +22,8 @@ KOTLINC = Path(os.environ.get("FALFUL_KOTLINC", HOME / "workspace/tools/kotlinc/
 KOTLIN_STDLIB = Path(os.environ.get("FALFUL_KOTLIN_STDLIB", HOME / "workspace/tools/kotlinc/lib/kotlin-stdlib.jar"))
 KEY_PROPS = Path(os.environ.get("HIMUSE_KEY_PROPS", HOME / "workspace/himuse/keys/key.properties"))
 WORK = ROOT / "build"
-VERSION_CODE = os.environ.get("HIMUSE_VERSION_CODE", "6")
-VERSION_NAME = os.environ.get("HIMUSE_VERSION_NAME", "0.3.3")
+VERSION_CODE = os.environ.get("HIMUSE_VERSION_CODE", "7")
+VERSION_NAME = os.environ.get("HIMUSE_VERSION_NAME", "0.3.4")
 
 TMP = ROOT / "build" / "tmp"
 TMP.mkdir(parents=True, exist_ok=True)

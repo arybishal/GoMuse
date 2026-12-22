@@ -1,4 +1,4 @@
-# GoMuse v0.3.3 — Full Screen, 3 Themes, GoMuse Office (multi-login slots, in-app updater)
+# GoMuse v0.3.4 — Crash Fix, 1-Step Back, Update Card Fix (multi-login slots, in-app updater)
 
 One workspace. Multiple AI assistants. Collaborative work.
 
@@ -66,6 +66,20 @@ into Muse Talk. Task status: Prepared → Sent → Report received → Done;
 the final report is compiled in the group chat. Muse employees never get
 fake/simulated replies; only Agent Talk model replies are simulated (and
 labelled) until API keys connect.
+
+## What works in v0.3.4
+
+- **v0.3.4 crash fix:** v0.3.3 could fail to open (unguarded API 30+
+  `WindowInsets.Type` calls in insets listeners crash Android 9/10;
+  startup had no guards). Now: crash handler first, full-screen/theme/
+  lang/data load all defensive with safe defaults, API-safe insets
+  helper, corrupt-data backup instead of crash-loop, fallback screen.
+- **v0.3.4 back button:** 1 step back only (nav stack; dialogs/forms/
+  chats/office/monitor/sessions/settings -> previous/Home; slot WebView
+  popup -> web history -> main; Home double-back exits). Predictive
+  back callback registered on API 33+.
+- **v0.3.4 update card:** notes scroll in a capped area, Update/Pachi
+  buttons pinned visible at card bottom, dialog fits screen width.
 
 ## What works in v0.3.3
 
@@ -177,13 +191,13 @@ Pure native Kotlin Views/Canvas, zero dependencies, zero native libraries
 — same APK runs on x86_64 LDPlayer (Android 9) and arm64 phones.
 Package `app.himuse.office` (internal name kept from the original HiMuse
 build so updates install over it and preserve login slots/data — users
-only ever see **GoMuse**), versionName 0.3.3, versionCode 6,
+only ever see **GoMuse**), versionName 0.3.4, versionCode 7,
 minSdk 28, targetSdk 35. Installs over v0.3.2 (same signing key), keeping
 real employees/tasks/theme/login sessions; old example/demo data is purged
 automatically on first launch.
 
 ```sh
-python3 build.py   # smoke APK first, then ~/workspace/GoMuse-v0.3.3.apk
+python3 build.py   # smoke APK first, then ~/workspace/GoMuse-v0.3.4.apk
 ```
 
 Manual pipeline (no Gradle): aapt2 → kotlinc → javac (R.java) → d8 →

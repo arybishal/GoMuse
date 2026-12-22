@@ -66,6 +66,8 @@ class MainActivity : Activity() {
     private var updateCheckInFlight = false
     private var pendingInstallFile: File? = null
     private var awaitingInstallPermission = false
+    private val navStack = mutableListOf<String>()   // back = 1 step (v0.3.4)
+    private var lastBackAt = 0L
     private var msgBox: LinearLayout? = null
     private var msgScroll: ScrollView? = null
     private var alive = true
@@ -100,22 +102,84 @@ class MainActivity : Activity() {
 
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
-        applyGoMuseFullScreen()   // complete screen, bars hidden (swipe = brief show)
-        installCrashHandler()
-        load()
-        show("accounts")
-        showCrashIfAny()
-        checkForUpdate(manual = false)   // every app open, silent on failure
+        installCrashHandler()   // FIRST: even startup failures get recorded
+        try { applyGoMuseFullScreen() } catch (_: Throwable) {}
+        try { load() } catch (e: Throwable) {
+            // Safe defaults; never crash-loop on bad prefs/data.
+            themeMode = 0; langMode = 0; Lang.mode = 0; officeName = "GoMuse Office"
+            recordCrash("load", e)
+        }
+        try { show("accounts", push = false) } catch (e: Throwable) {
+            recordCrash("home", e); showFallback(e)
+        }
+        registerBackCallback()
+        try { showCrashIfAny() } catch (_: Throwable) {}
+        try { checkForUpdate(manual = false) } catch (_: Throwable) {}
+    }
+    private fun recordCrash(stage: String, e: Throwable) {
+        try {
+            val sw = StringWriter(); e.printStackTrace(PrintWriter(sw))
+            File(filesDir, "crash.txt").writeText("GoMuse $stage crash ${Date()}\n$sw")
+        } catch (_: Throwable) {}
+    }
+    /** Last-resort screen so a startup bug can never brick the app. */
+    private fun showFallback(e: Throwable) {
+        try {
+            val root = LinearLayout(this); root.orientation = LinearLayout.VERTICAL
+            root.setPadding(dp(28), dp(48), dp(28), dp(28))
+            root.background = rounded(Color.rgb(62, 18, 48), 0)
+            root.addView(tv("GoMuse", 34f, Color.WHITE, bold = true, serif = true))
+            root.addView(tv(tr("App khulda problem bhayo, tara data safe chha. Feri try gara — bhayena bhane yo screenshot pathau.",
+                    "Something went wrong opening the app, but your data is safe. Try again — if it persists, send this screenshot."),
+                16f, Color.rgb(255, 230, 238)).apply { layoutParams = lp(-1, -2, 0, 16) })
+            root.addView(tv(e.javaClass.simpleName + ": " + (e.message ?: ""), 13f,
+                Color.rgb(238, 200, 198)).apply { layoutParams = lp(-1, -2, 0, 12) })
+            val retry = tv(tr("Feri try gara", "Retry"), 16f, Color.WHITE, bold = true)
+            retry.gravity = Gravity.CENTER; retry.background = rounded(coral, 28)
+            retry.setPadding(dp(16), dp(15), dp(16), dp(15))
+            retry.layoutParams = lp(-1, -2, 0, 24); retry.isClickable = true
+            retry.setOnClickListener {
+                try { load(); show("accounts", push = false) } catch (e2: Throwable) { recordCrash("retry", e2) }
+            }
+            root.addView(retry)
+            setContentView(root)
+        } catch (_: Throwable) {}
+    }
+    /** Predictive back (API 33+): same 1-step logic as onBackPressed. */
+    private fun registerBackCallback() {
+        if (Build.VERSION.SDK_INT < 33) return
+        try {
+            onBackInvokedDispatcher.registerOnBackInvokedCallback(
+                android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT
+            ) { handleBack() }
+        } catch (_: Throwable) {}
+    }
+    @Deprecated("Deprecated in Java")
+    override fun onBackPressed() { handleBack() }
+    /** Back = exactly 1 step: previous screen, else Home, else
+     *  double-back on Home exits. Never closes from inner screens. */
+    private fun handleBack() {
+        try {
+            while (navStack.isNotEmpty()) {
+                val prev = navStack.removeAt(navStack.size - 1)
+                if (prev != screen) { show(prev, push = false); return }
+            }
+            if (screen != "accounts") { show("accounts", push = false); return }
+            val nowMs = System.currentTimeMillis()
+            if (nowMs - lastBackAt < 2000) { finish(); return }
+            lastBackAt = nowMs
+            toastShort(tr("Banda garna feri Back thicha", "Press Back again to exit"))
+        } catch (_: Throwable) { try { show("accounts", push = false) } catch (_: Throwable) {} }
     }
     override fun onDestroy() { alive = false; handler.removeCallbacksAndMessages(null); super.onDestroy() }
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        if (hasFocus) applyGoMuseFullScreen()   // re-hide after dialog/keyboard/installer
+        if (hasFocus) try { applyGoMuseFullScreen() } catch (_: Throwable) {}
     }
     override fun onResume() {
         super.onResume()
-        applyGoMuseFullScreen()
-        if (applySlotStatusFiles()) { save(); show(screen) }
+        try { applyGoMuseFullScreen() } catch (_: Throwable) {}
+        try { if (applySlotStatusFiles()) { save(); show(screen, push = false) } } catch (_: Throwable) {}
         if (awaitingInstallPermission) {
             awaitingInstallPermission = false
             val f = pendingInstallFile
@@ -154,7 +218,8 @@ class MainActivity : Activity() {
     private fun prefs() = getSharedPreferences("himuse", Context.MODE_PRIVATE)
     private fun load() {
         themeMode = prefs().getInt("themeMode", if (prefs().getBoolean("dark", true)) 0 else 1)
-        langMode = prefs().getInt("langMode", 0); Lang.mode = langMode
+            .coerceIn(0, 2)   // unknown/old value -> safe theme, never crash
+        langMode = prefs().getInt("langMode", 0).coerceIn(0, 1); Lang.mode = langMode
         officeName = prefs().getString("officeName", "GoMuse Office")?.trim()
             ?.take(30)?.ifBlank { "GoMuse Office" } ?: "GoMuse Office"
         totalOpens = prefs().getInt("totalOpens", 0)
@@ -169,7 +234,11 @@ class MainActivity : Activity() {
             return
         }
         val purgedIds = mutableSetOf<Long>()
-        val arr = JSONArray(ea)
+        val arr = try { JSONArray(ea) } catch (e: Throwable) {
+            // Corrupt data must not crash-loop: keep a backup, start empty.
+            try { prefs().edit().putString("employees_backup", ea).apply() } catch (_: Throwable) {}
+            recordCrash("employees-parse", e); JSONArray()
+        }
         for (i in 0 until arr.length()) { val o = arr.getJSONObject(i)
             val id = o.getLong("id")
             val slot = o.optInt("slot", 0)
@@ -179,17 +248,17 @@ class MainActivity : Activity() {
             // started pre-filled and was converted by logging in.
             val wasPreFilled = o.optBoolean("example", id in 1L..4L)
             if (wasPreFilled && slot !in 1..10) { purgedIds.add(id); continue }
-            employees.add(Employee(id, o.getString("name"), o.getString("role"),
-                o.getString("skill"), o.getInt("color"), o.getString("status"),
-                o.getString("last"), o.getString("report"),
+            employees.add(Employee(id, o.optString("name", "Employee"), o.optString("role", ""),
+                o.optString("skill", ""), o.optInt("color", pink), o.optString("status", "Ready"),
+                o.optString("last", ""), o.optString("report", "No report yet"),
                 slotIndex = slot,
                 loginState = o.optString("login", "not"),
                 lastOpened = o.optString("opened", ""))) }
-        val ta = JSONArray(prefs().getString("tasks", "[]"))
+        val ta = try { JSONArray(prefs().getString("tasks", "[]")) } catch (_: Throwable) { JSONArray() }
         for (i in 0 until ta.length()) { val o = ta.getJSONObject(i)
             if (o.getLong("emp") in purgedIds) continue
-            tasks.add(TaskItem(o.getLong("id"), o.getLong("emp"), o.getString("title"),
-                o.getString("status"), o.getString("result"), o.optString("prepared", ""))) }
+            tasks.add(TaskItem(o.optLong("id"), o.optLong("emp"), o.optString("title", ""),
+                o.optString("status", "Prepared"), o.optString("result", ""), o.optString("prepared", ""))) }
         if (purgedIds.isNotEmpty()) {
             purgedIds.forEach { id ->
                 try { File(filesDir, "slot_status_$id.json").delete() } catch (_: Exception) {}
@@ -354,12 +423,7 @@ class MainActivity : Activity() {
         // Full screen: pad only for display cutout (notch) + keyboard (IME),
         // never for the hidden system bars, so headers/bottom nav/composers
         // are never cut and layout does not jump when transient bars show.
-        root.setOnApplyWindowInsetsListener { v, insets ->
-            val cut = insets.getInsets(android.view.WindowInsets.Type.displayCutout())
-            val ime = insets.getInsets(android.view.WindowInsets.Type.ime())
-            v.setPadding(cut.left, cut.top, cut.right, maxOf(cut.bottom, ime.bottom))
-            insets
-        }
+        applyCutoutImePadding(root)   // API-safe cutout+keyboard padding
         val scroll = ScrollView(this); scroll.isFillViewport = true
         scroll.clipToPadding = false
         val content = LinearLayout(this); content.orientation = LinearLayout.VERTICAL
@@ -414,12 +478,18 @@ class MainActivity : Activity() {
         return l
     }
     private fun backHeader(title: String, backTo: String): LinearLayout {
-        val back = iconCircle("‹", pill(), fg(), 46) { show(backTo) }
+        val back = iconCircle("‹", pill(), fg(), 46) { handleBack() }
         val t = tv(title, 26f, fg(), bold = true); t.layoutParams = lp(-2, -2, 14)
         return row(back, t)
     }
 
-    fun show(scr: String) {
+    fun show(scr: String, push: Boolean = true) {
+        // 1-step back stack: remember where we came from (refreshing the
+        // same screen never pushes, post-action jumps pass push=false).
+        if (push && scr != screen && navStack.lastOrNull() != screen) {
+            navStack.add(screen)
+            if (navStack.size > 30) navStack.removeAt(0)
+        }
         screen = scr; msgBox = null; msgScroll = null
         when (scr) {
             "accounts" -> homeScreen()
@@ -742,12 +812,7 @@ class MainActivity : Activity() {
             else if (dark) bgGrad(Color.rgb(110, 46, 52), Color.rgb(58, 16, 50))
             else bgGrad(Color.rgb(196, 232, 222), Color.rgb(214, 240, 232))
         // Full screen insets for chat screens too: cutout + keyboard only.
-        root.setOnApplyWindowInsetsListener { v, insets ->
-            val cut = insets.getInsets(android.view.WindowInsets.Type.displayCutout())
-            val ime = insets.getInsets(android.view.WindowInsets.Type.ime())
-            v.setPadding(cut.left, cut.top, cut.right, maxOf(cut.bottom, ime.bottom))
-            insets
-        }
+        applyCutoutImePadding(root)   // API-safe cutout+keyboard padding
         val colL = LinearLayout(this); colL.orientation = LinearLayout.VERTICAL
         colL.addView(header)
         if (tabs != null) colL.addView(tabs)
@@ -837,7 +902,7 @@ class MainActivity : Activity() {
         header.background = rounded(if (minimal) Color.WHITE else Color.rgb(250, 205, 30), 0)
         header.setPadding(dp(16), dp(16), dp(16), dp(16))
         header.addView(tv("‹", 30f, Color.rgb(30, 28, 24), bold = true).apply {
-            isClickable = true; setOnClickListener { show("accounts") } })
+            isClickable = true; setOnClickListener { handleBack() } })
         header.addView(tv("  $officeName", 24f, Color.rgb(30, 28, 24), bold = true).apply {
             maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END
             layoutParams = LinearLayout.LayoutParams(0, -2, 1f) })
@@ -894,7 +959,7 @@ class MainActivity : Activity() {
     private fun startRelay(instruction: String, team: List<Employee>, fromMuseTalk: Boolean) {
         if (team.isEmpty()) {
             toast(tr("Pahila Accounts bata Muse account add/login gara", "First add/log in a Muse account from Accounts"))
-            if (fromMuseTalk) later(400) { show("accounts") }
+            if (fromMuseTalk) later(400) { show("accounts", push = false) }
             return
         }
         val created = mutableListOf<TaskItem>()
@@ -1022,7 +1087,7 @@ class MainActivity : Activity() {
     private fun agentTalkScreen() {
         val header = LinearLayout(this); header.orientation = LinearLayout.VERTICAL
         header.setPadding(dp(18), dp(16), dp(18), dp(6))
-        val top = row(iconCircle("‹", pill(), fg(), 46) { show("accounts") },
+        val top = row(iconCircle("‹", pill(), fg(), 46) { handleBack() },
             col(tv("Agent Talk", 25f, fg(), bold = true), accentLine()).apply {
                 layoutParams = lp(-2, -2, 12).apply { weight = 1f; width = 0 } },
             tv(t("guide"), 14f, fg(), bold = true).apply {
@@ -1162,7 +1227,7 @@ class MainActivity : Activity() {
     // ---------- EMPLOYEE DETAIL + ASSIGN TASK ----------
     private fun employeeScreen() {
         val e = employees.firstOrNull { it.id == selectedId }
-        if (e == null) { show("accounts"); return }
+        if (e == null) { show("accounts", push = false); return }
         val (root, c) = screenRoot(false)
         c.addView(backHeader(e.name, "accounts"))
         val head = row(avatar(e.name, e.color, 72),
@@ -1246,13 +1311,13 @@ class MainActivity : Activity() {
                 .setPositiveButton(t("remove")) { _, _ ->
                     employees.removeAll { it.id == e.id }; tasks.removeAll { it.employeeId == e.id }
                     try { File(filesDir, "slot_status_${e.id}.json").delete() } catch (_: Exception) {}
-                    save(); toast(tr("${e.name} hatayo", "${e.name} removed")); show("accounts")
+                    save(); toast(tr("${e.name} hatayo", "${e.name} removed")); show("accounts", push = false)
                 }
                 .setNeutralButton(tr("Hataune + session safa", "Remove + clear session")) { _, _ ->
                     val slotEmp = e.copy()
                     employees.removeAll { it.id == e.id }; tasks.removeAll { it.employeeId == e.id }
                     save(); toast(tr("${e.name} hatayo — session safa hudai chha", "${e.name} removed — session is being cleared"))
-                    openSlot(slotEmp, clearAndFinish = true); show("accounts")
+                    openSlot(slotEmp, clearAndFinish = true); show("accounts", push = false)
                 }
                 .setNegativeButton(t("cancel"), null).show()
         }
@@ -1334,12 +1399,12 @@ class MainActivity : Activity() {
                     slotIndex = slot, loginState = "opened")
                 employees.add(e); selectedId = e.id; save()
                 toastShort(tr("$name slot $slot ma add bhayo — aba login gara", "$name added in slot $slot — now log in"))
-                show("accounts")
+                show("accounts", push = false)
                 openSlot(e)
             } else {
                 existing.name = name; existing.role = role
                 existing.skill = skill.ifBlank { existing.skill }; existing.color = formColor
-                save(); toast(tr("$name update bhayo", "$name updated")); selectedId = existing.id; show("employee")
+                save(); toast(tr("$name update bhayo", "$name updated")); selectedId = existing.id; show("employee", push = false)
             }
         }
         c.addView(saveBtn)
@@ -1552,7 +1617,7 @@ class MainActivity : Activity() {
                     themeMode = keepTheme; langMode = keepLang; Lang.mode = keepLang
                     officeName = keepOffice; save()
                     museMsgs.clear(); agentMsgs.clear(); warmSlots.clear()
-                    totalOpens = 0; opensByDay.clear(); load(); show("accounts")
+                    totalOpens = 0; opensByDay.clear(); navStack.clear(); load(); show("accounts", push = false)
                     toast(tr("App data reset bhayo — khali office", "App data reset — empty office"))
                 }.setNegativeButton(t("cancel"), null).show()
         }
@@ -1608,7 +1673,15 @@ class MainActivity : Activity() {
         box.addView(tv(tr("Ahile v${currentVersion()} chha. Naya version ma ke chha:",
                 "You have v${currentVersion()}. What is new:"),
             13.5f, sub()).apply { layoutParams = lp(-1, -2, 0, 6) })
-        box.addView(tv(info.notes, 14.5f, fg()).apply { layoutParams = lp(-1, -2, 0, 12) })
+        // Feature text scrolls inside a capped area so Update/Pachi
+        // buttons are ALWAYS visible at the card bottom (v0.3.3 bug:
+        // long notes pushed the buttons off-screen).
+        val notesScroll = ScrollView(this)
+        notesScroll.isVerticalScrollBarEnabled = true
+        notesScroll.addView(tv(info.notes, 14.5f, fg()))
+        val notesH = minOf(300, 30 + (info.notes.length / 36) * 22)
+        notesScroll.layoutParams = lp(-1, notesH, 0, 12)
+        box.addView(notesScroll)
         val progress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal)
         progress.max = 100; progress.visibility = View.GONE
         progress.layoutParams = lp(-1, -2, 0, 16); box.addView(progress)
@@ -1660,6 +1733,10 @@ class MainActivity : Activity() {
             }.start()
         }
         dialog.show()
+        try {
+            val w = (resources.displayMetrics.widthPixels * 0.92).toInt()
+            dialog.window?.setLayout(w, ViewGroup.LayoutParams.WRAP_CONTENT)
+        } catch (_: Throwable) {}
     }
 
     private fun installOrRequestPermission(file: File) {

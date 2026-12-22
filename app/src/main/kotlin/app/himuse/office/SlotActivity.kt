@@ -46,6 +46,7 @@ abstract class SlotActivity : Activity() {
     private var loginState: String = "opened" // not | opened | logged
     private var fileCallback: ValueCallback<Array<Uri>>? = null
     private var popup: WebView? = null
+    private var popupDialog: AlertDialog? = null
 
     private val pink = Color.rgb(236, 95, 168)
     private val coral = Color.rgb(244, 114, 140)
@@ -76,16 +77,20 @@ abstract class SlotActivity : Activity() {
         // MUST run before any WebView is created in this process.
         try { WebView.setDataDirectorySuffix("slot$slotIndex") } catch (_: Exception) {}
         super.onCreate(b)
-        applyGoMuseFullScreen()   // complete screen, bars hidden (swipe = brief show)
-        installCrashHandler()
+        installCrashHandler()   // FIRST, before anything risky
+        try { applyGoMuseFullScreen() } catch (_: Throwable) {}
         empId = intent.getLongExtra("empId", -1)
         empName = intent.getStringExtra("empName") ?: "Muse account"
         empRole = intent.getStringExtra("empRole") ?: ""
         loginState = intent.getStringExtra("loginState") ?: "opened"
-        themeMode = intent.getIntExtra("themeMode", 0)
-        Lang.mode = intent.getIntExtra("langMode", 0)   // Bhasha: 0 Roman Nepali (default), 1 English
+        themeMode = intent.getIntExtra("themeMode", 0).coerceIn(0, 2)
+        Lang.mode = intent.getIntExtra("langMode", 0).coerceIn(0, 1)
         if (loginState == "not") loginState = "opened"
-        buildUi()
+        registerBackCallback()
+        try { buildUi() } catch (e: Throwable) {
+            try { File(filesDir, "crash.txt").writeText("GoMuse slot buildUi crash $e") } catch (_: Throwable) {}
+            finish(); return
+        }
         if (intent.getBooleanExtra("clearAndFinish", false)) {
             clearSession { writeStatus("not"); toast(tr("$empName ko session safa bhayo", "$empName's session cleared")); finish() }
             return
@@ -96,11 +101,11 @@ abstract class SlotActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
-        applyGoMuseFullScreen()
+        try { applyGoMuseFullScreen() } catch (_: Throwable) {}
     }
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        if (hasFocus) applyGoMuseFullScreen()   // re-hide after dialog/keyboard/browser return
+        if (hasFocus) try { applyGoMuseFullScreen() } catch (_: Throwable) {}
     }
 
     private fun installCrashHandler() {
@@ -133,18 +138,13 @@ abstract class SlotActivity : Activity() {
         // header and bottom action bar are never cut, the login form
         // resizes above the keyboard, and layout does not jump when the
         // transient bars appear on edge swipe.
-        root.setOnApplyWindowInsetsListener { v, insets ->
-            val cut = insets.getInsets(WindowInsets.Type.displayCutout())
-            val ime = insets.getInsets(WindowInsets.Type.ime())
-            v.setPadding(cut.left, cut.top, cut.right, maxOf(cut.bottom, ime.bottom))
-            insets
-        }
+        applyCutoutImePadding(root)   // API-safe cutout+keyboard padding
 
         // Slim header: one row, fixed 56dp.
         val header = LinearLayout(this); header.orientation = LinearLayout.HORIZONTAL
         header.gravity = Gravity.CENTER_VERTICAL
         header.setPadding(dp(10), 0, dp(10), 0)
-        header.addView(chip(t("back")) { finish() })
+        header.addView(chip(t("back")) { handleBack() })
         val titleCol = LinearLayout(this); titleCol.orientation = LinearLayout.VERTICAL
         titleCol.setPadding(dp(10), 0, dp(6), 0)
         titleCol.addView(tv("$empName · Slot $slotIndex", 16f,
@@ -210,7 +210,6 @@ abstract class SlotActivity : Activity() {
         actions.addView(chip(t("logout")) { confirmClear() })
         root.addView(actions, LinearLayout.LayoutParams(-1, dp(58)))
         setContentView(root)
-        root.requestApplyInsets()
     }
 
     private fun statusLine(): String = when (loginState) {
@@ -299,7 +298,8 @@ abstract class SlotActivity : Activity() {
                     .setView(pop)
                     .setNegativeButton(t("close")) { _, _ -> pop.destroy(); popup = null }
                     .create()
-                dialog.setOnDismissListener { try { pop.destroy() } catch (_: Exception) {}; popup = null }
+                dialog.setOnDismissListener { try { pop.destroy() } catch (_: Exception) {}; popup = null; popupDialog = null }
+                popupDialog = dialog
                 dialog.show()
                 dialog.window?.setLayout(ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.MATCH_PARENT)
@@ -383,10 +383,25 @@ abstract class SlotActivity : Activity() {
         } catch (_: Exception) {}
     }
 
-    @Deprecated("Deprecated in Java")
-    override fun onBackPressed() {
-        if (web.canGoBack()) web.goBack() else finish()
+    private fun registerBackCallback() {
+        if (android.os.Build.VERSION.SDK_INT < 33) return
+        try {
+            onBackInvokedDispatcher.registerOnBackInvokedCallback(
+                android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT
+            ) { handleBack() }
+        } catch (_: Throwable) {}
     }
+    /** Back = 1 step: popup, then web history, then back to main app. */
+    private fun handleBack() {
+        try {
+            val d = popupDialog
+            if (d != null && d.isShowing) { d.dismiss(); return }
+            if (::web.isInitialized && web.canGoBack()) { web.goBack(); return }
+        } catch (_: Throwable) {}
+        finish()
+    }
+    @Deprecated("Deprecated in Java")
+    override fun onBackPressed() { handleBack() }
 
     override fun onPause() {
         super.onPause()
