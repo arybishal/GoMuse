@@ -1,0 +1,180 @@
+# GoMuse v0.3.1 — Multi-Login Muse Account Slots (no demo data, in-app updater)
+
+One workspace. Multiple AI assistants. Collaborative work.
+
+GoMuse is a virtual AI office for Android. **Core concept:** multiple real
+Muse accounts log in inside GoMuse, each account is one AI employee slot
+with its own separate login session, and those logged-in employees work
+together through the Muse Talk group chat — instructions, assigned tasks
+divided by responsibility, and reports back in the group.
+
+**No demo data.** A fresh install starts with a completely empty office:
+no staff, no chat messages, no stats. Upgrading from v0.1/v0.2 automatically
+purges the old pre-filled example staff and their tasks/reports, while real
+logged-in slots, sessions, tasks and theme are preserved.
+
+## How to add a Muse account
+
+1. Tap the big **＋ Add Muse Account** button on Home (also in empty states
+   and Pixel Office).
+2. Fill in the employee **name** and **role/responsibility** (skill and
+   colour optional), then tap **"Add + Login gara"**.
+3. The Muse login page (https://muse.ai) opens inside that slot —
+   log in with your real Muse account.
+4. Tap **"Login bhayo — Mark logged in"**. That account is now your AI
+   employee. Repeat for up to 10 accounts; each stays logged in in its own
+   separate slot session.
+
+## How multi-login works (v0.2 architecture)
+
+- Each slot (1–10, the reference free tier) runs in its **own Android
+  process** (`:slot1` … `:slot10`, one activity class per slot).
+- Before any WebView is created in that process, the slot calls
+  `WebView.setDataDirectorySuffix("slotN")`, so every slot gets its own
+  `app_webview_slotN` directory: **separate cookies, DOM storage and login
+  session per Muse account**. Accounts stay logged in simultaneously and
+  never overwrite each other. Sessions persist across app restarts.
+- AndroidX WebKit `ProfileStore` was evaluated and rejected for now: it
+  needs an extra AAR dependency in the manual no-Gradle pipeline and
+  depends on the device WebView version supporting multi-profile; the
+  process + data-directory-suffix approach is dependency-free and works
+  on Android 9 / LDPlayer.
+- The main process is the only writer of employees/tasks data
+  (SharedPreferences JSON). Slot processes report login status back via
+  small atomically-written files (`slot_status_<id>.json`, tmp + rename);
+  no multi-process SharedPreferences.
+- Slot screen: GoMuse header (employee, slot, role), back, reload,
+  **"Login bhayo — Mark logged in"**, open-in-browser fallback,
+  logout/clear-session for that slot only, loading progress, visible
+  error page with retry. WebView supports JavaScript, DOM storage,
+  cookies incl. third-party for auth redirects, OAuth popups in-slot,
+  and a file chooser.
+
+## Account-safety boundary (manual-send, no automation)
+
+You log in yourself on Muse's own page (https://muse.ai). GoMuse
+**never** captures, stores, logs or transmits passwords/OTPs, never reads
+page content, never injects JavaScript, never scrapes replies and never
+sends messages automatically — Muse's terms prohibit automated data
+collection, and automation would risk your accounts.
+
+So Muse Talk / Broadcast / Assign Task use a **relay queue**: GoMuse
+divides your instruction by each employee's responsibility and prepares a
+task message per employee. You tap **Copy task → Open slot**, paste and
+send it yourself inside that Muse account, then **Paste report** back
+into Muse Talk. Task status: Prepared → Sent → Report received → Done;
+the final report is compiled in the group chat. Muse employees never get
+fake/simulated replies; only Agent Talk model replies are simulated (and
+labelled) until API keys connect.
+
+## What works in v0.3.1
+
+- **v0.3.1 UI fixes (from Bishal's v0.3.0 screenshot):** Muse / Social /
+  Agent AI tabs fully visible (no truncation), bottom content scrolls
+  fully clear of the floating navigation, and the Monitor label is no
+  longer covered by the raised centre button. Muse Talk chips scroll
+  horizontally instead of truncating.
+
+- **Home / Accounts (dark plum + light mint, persisted):** exact reference
+  design, Broadcast / Muse Talk / Agent Talk / Features, orange Pixel
+  Office card with logged-in count, Muse / Social / Agent AI tabs,
+  employee cards showing Logged in / Not logged in + slot. Empty
+  states with a prominent ＋ Add Muse Account button everywhere needed.
+  Tapping a real employee opens their Muse session; `···` opens detail.
+- **Add Muse Account:** name, role/responsibility, skill, colour →
+  creates a slot → immediately opens the Muse login page in that slot.
+  Edit/remove from employee detail; remove offers clear-session.
+- **No demo data:** no seeded staff, no sample chat messages, Monitor
+  starts at real zeros (0 accounts, 0/0, 0 warm, 0 opens, empty chart),
+  Pixel Office/Sessions/Broadcast/Muse Talk show empty states. Upgrade
+  migration purges old example staff + their tasks; a converted/logged-in
+  slot is kept. First real account after the purge gets Slot 1.
+- **Muse Talk relay:** instruction → per-employee prepared tasks → relay
+  queue (Copy task / Open slot / Mark sent / Paste report) → reports in
+  the group chat → final report. Starts empty.
+- **Broadcast:** same relay queue for all selected slots.
+- **Assign Task:** prepared relay task for that employee's slot.
+- **Pixel Office:** workers = slots, speech bubble = latest task/report,
+  tap worker → status/report → open session or detail.
+- **Monitor:** real counts — linked accounts (logged-in / real slots),
+  warm tabs (slots opened this session), total slot opens, real 7-day
+  opens chart, All Slots Progress with login state, reports and tasks.
+- **Agent Talk:** simulated multi-model room as before; API-key fields in
+  Manage are disabled placeholders (real provider APIs are next).
+- **Sessions / Settings / Features:** room list, theme, slot summary,
+  about/boundary, reset app data (login sessions are kept; clear per slot).
+- **Crash safety:** exceptions written to storage, shown next launch
+  (including from slot processes). No foreground service.
+- **Permissions:** INTERNET (Muse login WebViews + update check) and
+  REQUEST_INSTALL_PACKAGES (in-app updater install) only.
+
+## In-app updates (GitHub)
+
+GoMuse checks `arybishal/GoMuse` latest GitHub release **on every app
+open** (background, silent if offline or no release yet). If a newer
+version with an APK asset exists, an update card shows the feature list
+from the release notes with **Update gara** / **Pachi** buttons. Update
+downloads the APK in-app with progress and opens the Android installer
+(unknown-sources permission is requested via Settings if needed; Android
+enforces same package + signing key). Settings → **App Update** shows the
+current version, last-checked time and a manual **Check for update**
+button. Only GitHub-hosted release assets of `arybishal/GoMuse` are
+accepted as download URLs.
+
+**One-time setup (Bishal):** create the public GitHub repo **GoMuse**
+(`arybishal/GoMuse`) and select it in the Muse GitHub App installation.
+Then the code is pushed and releases are published from here; the updater
+in already-installed apps starts working from the first published release.
+
+**Publishing a future release:** bump versionName/versionCode, build
+`GoMuse-vX.Y.Z.apk`, create a GitHub release tagged `vX.Y.Z`, attach the
+APK as a release asset, and write the feature bullets in the release
+notes (see `RELEASE_NOTES_v0.3.0.md` for the format). Installed apps pick
+it up on next open.
+
+## Build
+
+Pure native Kotlin Views/Canvas, zero dependencies, zero native libraries
+— same APK runs on x86_64 LDPlayer (Android 9) and arm64 phones.
+Package `app.himuse.office` (internal name kept from the original HiMuse
+build so updates install over it and preserve login slots/data — users
+only ever see **GoMuse**), versionName 0.3.1, versionCode 4,
+minSdk 28, targetSdk 35. Installs over v0.3.0 (same signing key), keeping
+real employees/tasks/theme/login sessions; old example/demo data is purged
+automatically on first launch.
+
+```sh
+python3 build.py   # smoke APK first, then ~/workspace/GoMuse-v0.3.1.apk
+```
+
+Manual pipeline (no Gradle): aapt2 → kotlinc → javac (R.java) → d8 →
+zipalign → apksigner, reusing `~/workspace/tools` (JDK 17, kotlinc) and
+`~/workspace/android-sdk` (build-tools 35). Signing keystore and
+`key.properties` live in `keys/` (chmod 600), outside any source archive;
+passwords pass via environment variables only and are never printed.
+**Back up `keys/` — losing it blocks same-key updates.**
+
+Source: `app/src/main/kotlin/app/himuse/office/` (`MainActivity.kt`,
+`SlotActivity.kt`, `PixelOfficeView.kt`). Plan: `PLAN.md`. Master prompt:
+`PROMPT.md`. Approved mockups: `mockups/himuse-reference-mockups.png`.
+
+## Known limits
+
+- Login inside WebView is **not device-verified yet** — muse.ai may
+  behave differently in WebView (auth redirects, bot checks). If login is
+  blocked, the slot screen offers retry and open-in-browser (browser
+  session does not save into the slot). Bishal's LDPlayer test decides.
+- "Logged in" status is user-confirmed ("Login bhayo" button); GoMuse
+  does not inspect the page to detect login (by design).
+- Chat history is in-memory per session; employees, tasks, reports,
+  login status, theme and WebView sessions persist.
+- Polling/Approval/Skill/Statistik tabs, Social tab, search and office
+  events are labelled placeholders.
+
+## Next
+
+- v0.3: Agent Talk with real provider APIs (bring-your-own-key, encrypted
+  on device).
+- Later: richer Pixel Office life, polling/skills/statistics depth.
+- Before any public release: name/branding/artwork rights check (the
+  reference design appears to be an existing app).

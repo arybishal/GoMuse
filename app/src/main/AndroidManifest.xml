@@ -1,0 +1,66 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="app.himuse.office">
+    <!-- v0.2: INTERNET is required so each Muse account slot can open
+         https://muse.ai in its own isolated WebView session.
+         No other permissions. -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <!-- In-app GitHub updater: install the downloaded update APK. -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <application
+        android:label="GoMuse"
+        android:icon="@mipmap/ic_launcher"
+        android:theme="@style/AppTheme"
+        android:allowBackup="true"
+        android:usesCleartextTraffic="false">
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:screenOrientation="portrait"
+            android:configChanges="orientation|keyboardHidden|screenSize|smallestScreenSize|screenLayout|density">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+        <!-- One process per Muse account slot. Each slot process calls
+             WebView.setDataDirectorySuffix("slotN") before creating any
+             WebView, giving that account its own cookies/storage/login
+             session. 10 slots = reference free tier. -->
+        <activity android:name=".Slot1Activity" android:exported="false" android:process=":slot1"
+            android:screenOrientation="portrait"
+            android:configChanges="orientation|keyboardHidden|screenSize|smallestScreenSize|screenLayout|density" />
+        <activity android:name=".Slot2Activity" android:exported="false" android:process=":slot2"
+            android:screenOrientation="portrait"
+            android:configChanges="orientation|keyboardHidden|screenSize|smallestScreenSize|screenLayout|density" />
+        <activity android:name=".Slot3Activity" android:exported="false" android:process=":slot3"
+            android:screenOrientation="portrait"
+            android:configChanges="orientation|keyboardHidden|screenSize|smallestScreenSize|screenLayout|density" />
+        <activity android:name=".Slot4Activity" android:exported="false" android:process=":slot4"
+            android:screenOrientation="portrait"
+            android:configChanges="orientation|keyboardHidden|screenSize|smallestScreenSize|screenLayout|density" />
+        <activity android:name=".Slot5Activity" android:exported="false" android:process=":slot5"
+            android:screenOrientation="portrait"
+            android:configChanges="orientation|keyboardHidden|screenSize|smallestScreenSize|screenLayout|density" />
+        <activity android:name=".Slot6Activity" android:exported="false" android:process=":slot6"
+            android:screenOrientation="portrait"
+            android:configChanges="orientation|keyboardHidden|screenSize|smallestScreenSize|screenLayout|density" />
+        <activity android:name=".Slot7Activity" android:exported="false" android:process=":slot7"
+            android:screenOrientation="portrait"
+            android:configChanges="orientation|keyboardHidden|screenSize|smallestScreenSize|screenLayout|density" />
+        <activity android:name=".Slot8Activity" android:exported="false" android:process=":slot8"
+            android:screenOrientation="portrait"
+            android:configChanges="orientation|keyboardHidden|screenSize|smallestScreenSize|screenLayout|density" />
+        <activity android:name=".Slot9Activity" android:exported="false" android:process=":slot9"
+            android:screenOrientation="portrait"
+            android:configChanges="orientation|keyboardHidden|screenSize|smallestScreenSize|screenLayout|density" />
+        <activity android:name=".Slot10Activity" android:exported="false" android:process=":slot10"
+            android:screenOrientation="portrait"
+            android:configChanges="orientation|keyboardHidden|screenSize|smallestScreenSize|screenLayout|density" />
+        <!-- Serves only the downloaded update APK to the installer. -->
+        <provider
+            android:name=".ApkProvider"
+            android:authorities="app.himuse.office.apkprovider"
+            android:exported="false"
+            android:grantUriPermissions="true" />
+    </application>
+</manifest>

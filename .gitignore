@@ -1,0 +1,18 @@
+# Signing secrets — never commit (losing keys/ blocks same-key updates)
+keys/
+*.jks
+*.keystore
+key.properties
+
+# Build outputs
+build/
+*.apk
+*.idsig
+*.aab
+
+# Local / editor
+.gradle/
+local.properties
+.idea/
+*.iml
+.DS_Store
