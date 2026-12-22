@@ -1,4 +1,4 @@
-# GoMuse v0.3.1 — Multi-Login Muse Account Slots (no demo data, in-app updater)
+# GoMuse v0.3.2 — Multi-Login Muse Account Slots (no demo data, in-app updater)
 
 One workspace. Multiple AI assistants. Collaborative work.
 
@@ -67,7 +67,16 @@ the final report is compiled in the group chat. Muse employees never get
 fake/simulated replies; only Agent Talk model replies are simulated (and
 labelled) until API keys connect.
 
-## What works in v0.3.1
+## What works in v0.3.2
+
+- **v0.3.2 slot login screen fix (from Bishal's screenshot):** the slot
+  WebView was squeezed into the bottom half by an inflated wrap-content
+  header with an overflowing 3-chip action row, and the header sat under
+  the status bar (targetSdk 35 edge-to-edge, no insets). Now: fixed 56dp
+  slim header, WebView frame fills all remaining space (weight), slim
+  bottom action bar (Login bhayo / Browser / Logout, single line),
+  system-bar insets applied, `adjustResize` for the keyboard, short
+  toasts, all slot-screen text in Roman Nepali.
 
 - **v0.3.1 UI fixes (from Bishal's v0.3.0 screenshot):** Muse / Social /
   Agent AI tabs fully visible (no truncation), bottom content scrolls
@@ -138,13 +147,13 @@ Pure native Kotlin Views/Canvas, zero dependencies, zero native libraries
 — same APK runs on x86_64 LDPlayer (Android 9) and arm64 phones.
 Package `app.himuse.office` (internal name kept from the original HiMuse
 build so updates install over it and preserve login slots/data — users
-only ever see **GoMuse**), versionName 0.3.1, versionCode 4,
-minSdk 28, targetSdk 35. Installs over v0.3.0 (same signing key), keeping
+only ever see **GoMuse**), versionName 0.3.2, versionCode 5,
+minSdk 28, targetSdk 35. Installs over v0.3.1 (same signing key), keeping
 real employees/tasks/theme/login sessions; old example/demo data is purged
 automatically on first launch.
 
 ```sh
-python3 build.py   # smoke APK first, then ~/workspace/GoMuse-v0.3.1.apk
+python3 build.py   # smoke APK first, then ~/workspace/GoMuse-v0.3.2.apk
 ```
 
 Manual pipeline (no Gradle): aapt2 → kotlinc → javac (R.java) → d8 →

@@ -280,6 +280,7 @@ class MainActivity : Activity() {
     }
     private fun spacer(h: Int): View { val v = View(this); v.layoutParams = lp(1, h); return v }
     private fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_LONG).show()
+    private fun toastShort(s: String) = Toast.makeText(this, s, Toast.LENGTH_SHORT).show()
     private fun avatar(name: String, color: Int, size: Int): TextView {
         val t = tv(name.take(1).uppercase(), size * 0.42f, Color.WHITE, bold = true)
         t.gravity = Gravity.CENTER; t.background = circleBg(color)
@@ -1194,7 +1195,7 @@ class MainActivity : Activity() {
                     skill.ifBlank { "Help the team with $role." }, formColor, "Ready", now(), "No report yet",
                     slotIndex = slot, loginState = "opened")
                 employees.add(e); selectedId = e.id; save()
-                toast("$name slot $slot ma add bhayo — aba login gara")
+                toastShort("$name slot $slot ma add bhayo — aba login gara")
                 show("accounts")
                 openSlot(e)
             } else {

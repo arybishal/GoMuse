@@ -27,34 +27,34 @@
              WebView, giving that account its own cookies/storage/login
              session. 10 slots = reference free tier. -->
         <activity android:name=".Slot1Activity" android:exported="false" android:process=":slot1"
-            android:screenOrientation="portrait"
+            android:screenOrientation="portrait" android:windowSoftInputMode="adjustResize"
             android:configChanges="orientation|keyboardHidden|screenSize|smallestScreenSize|screenLayout|density" />
         <activity android:name=".Slot2Activity" android:exported="false" android:process=":slot2"
-            android:screenOrientation="portrait"
+            android:screenOrientation="portrait" android:windowSoftInputMode="adjustResize"
             android:configChanges="orientation|keyboardHidden|screenSize|smallestScreenSize|screenLayout|density" />
         <activity android:name=".Slot3Activity" android:exported="false" android:process=":slot3"
-            android:screenOrientation="portrait"
+            android:screenOrientation="portrait" android:windowSoftInputMode="adjustResize"
             android:configChanges="orientation|keyboardHidden|screenSize|smallestScreenSize|screenLayout|density" />
         <activity android:name=".Slot4Activity" android:exported="false" android:process=":slot4"
-            android:screenOrientation="portrait"
+            android:screenOrientation="portrait" android:windowSoftInputMode="adjustResize"
             android:configChanges="orientation|keyboardHidden|screenSize|smallestScreenSize|screenLayout|density" />
         <activity android:name=".Slot5Activity" android:exported="false" android:process=":slot5"
-            android:screenOrientation="portrait"
+            android:screenOrientation="portrait" android:windowSoftInputMode="adjustResize"
             android:configChanges="orientation|keyboardHidden|screenSize|smallestScreenSize|screenLayout|density" />
         <activity android:name=".Slot6Activity" android:exported="false" android:process=":slot6"
-            android:screenOrientation="portrait"
+            android:screenOrientation="portrait" android:windowSoftInputMode="adjustResize"
             android:configChanges="orientation|keyboardHidden|screenSize|smallestScreenSize|screenLayout|density" />
         <activity android:name=".Slot7Activity" android:exported="false" android:process=":slot7"
-            android:screenOrientation="portrait"
+            android:screenOrientation="portrait" android:windowSoftInputMode="adjustResize"
             android:configChanges="orientation|keyboardHidden|screenSize|smallestScreenSize|screenLayout|density" />
         <activity android:name=".Slot8Activity" android:exported="false" android:process=":slot8"
-            android:screenOrientation="portrait"
+            android:screenOrientation="portrait" android:windowSoftInputMode="adjustResize"
             android:configChanges="orientation|keyboardHidden|screenSize|smallestScreenSize|screenLayout|density" />
         <activity android:name=".Slot9Activity" android:exported="false" android:process=":slot9"
-            android:screenOrientation="portrait"
+            android:screenOrientation="portrait" android:windowSoftInputMode="adjustResize"
             android:configChanges="orientation|keyboardHidden|screenSize|smallestScreenSize|screenLayout|density" />
         <activity android:name=".Slot10Activity" android:exported="false" android:process=":slot10"
-            android:screenOrientation="portrait"
+            android:screenOrientation="portrait" android:windowSoftInputMode="adjustResize"
             android:configChanges="orientation|keyboardHidden|screenSize|smallestScreenSize|screenLayout|density" />
         <!-- Serves only the downloaded update APK to the installer. -->
         <provider
